@@ -1,0 +1,8 @@
+# Ignora la cartella data
+/data/
+
+# Ignora la cartella .git (non necessario di solito, ma lo includo per completezza)
+.git/
+
+# Ignora la cartella .idea (per evitare di includere configurazioni IDE di JetBrains)
+.idea/

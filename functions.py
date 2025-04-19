@@ -1,0 +1,237 @@
+# You have to write all the other required functions (taken from the notebook and/or written on your own) needed to complete the exercise.
+import copy
+
+import torch
+import torch.nn as nn
+from torch.utils.tensorboard import SummaryWriter
+import torchvision
+from PIL import Image
+from skimage import io
+import clip
+from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
+from torch.optim.lr_scheduler import CosineAnnealingLR
+from tqdm import tqdm
+from utils import *
+from model import *
+
+def get_optimizer(model, lr, wd, momentum):
+    optimizer = torch.optim.SGD([
+        {"params": model.parameters()}
+    ], lr=lr, weight_decay=wd, momentum=momentum)
+    return optimizer
+
+def get_cost_function():
+    cost_function = torch.nn.CrossEntropyLoss()
+    return cost_function
+    
+def training_step(net, data_loader, optimizer, cost_function, class_index, device="cuda"):
+    samples = 0.0
+    cumulative_loss = 0.0
+    cumulative_accuracy = 0.
+
+    # Set the network to training mode
+    net.train()
+
+    # Iterate over the training set
+    pbar = tqdm(data_loader, desc="Training", position=0, leave=True, total=len(data_loader))
+    for batch_idx, (inputs, targets) in enumerate(data_loader):
+        # Load data into GPU
+        inputs = inputs.to(device)
+        targets = targets.to(device)
+
+        # Forward pass
+        outputs = net(inputs)
+        selected_outputs = outputs[:, class_index]
+
+        # Loss computation
+        loss = cost_function(selected_outputs, targets)
+
+        # Backward pass
+        loss.backward()
+
+        # Parameters update
+        optimizer.step()
+
+        # Gradients reset
+        optimizer.zero_grad()
+
+        # Fetch prediction and loss value
+        samples += inputs.shape[0]
+        cumulative_loss += loss.item()
+        _, predicted = selected_outputs.max(dim=1) # max() returns (maximum_value, index_of_maximum_value)
+
+        # Compute training accuracy
+        cumulative_accuracy += predicted.eq(targets).sum().item()
+
+        pbar.set_postfix(train_loss=loss.item(), train_acc=cumulative_accuracy / samples * 100)
+        pbar.update(1)
+
+    return cumulative_loss / samples, cumulative_accuracy / samples * 100
+
+def test_step(net, data_loader, cost_function, class_index, device="cuda"):
+    samples = 0.0
+    cumulative_loss = 0.0
+    cumulative_accuracy = 0.0
+
+    # Set the network to evaluation mode
+    net.eval()
+
+    contig_cat2idx = {cat: idx for idx, cat in enumerate(class_index)}
+
+    # Disable gradient computation (we are only testing, we do not want our model to be modified in this step!)
+    pbar = tqdm(data_loader, desc="Testing", position=0, leave=True, total=len(data_loader))
+    with torch.no_grad():
+        # Iterate over the test set
+        for batch_idx, (inputs, targets) in enumerate(data_loader):
+            # Load data into GPU
+            inputs = inputs.to(device)
+            targets = torch.tensor([contig_cat2idx[t.item()] for t in targets], dtype=torch.long).to(device)
+
+            # Forward pass
+            outputs = net(inputs)
+            selected_outputs = outputs[:, class_index]
+
+            # Loss computation
+            loss = cost_function(selected_outputs, targets)
+
+            # Fetch prediction and loss value
+            samples += inputs.shape[0]
+            cumulative_loss += loss.item() # Note: the .item() is needed to extract scalars from tensors
+            _, predicted = selected_outputs.max(1)
+
+            # Compute accuracy
+            cumulative_accuracy += predicted.eq(targets).sum().item()
+
+            pbar.set_postfix(test_acc=cumulative_accuracy / samples * 100)
+            pbar.update(1)
+
+    return cumulative_loss / samples, cumulative_accuracy / samples * 100
+
+def main_coop(
+    test_batch_size=100,
+    train_batch_size=32,
+    learning_rate=0.002,
+    weight_decay=0.0005,
+    momentum=0.9,
+    epochs=200,
+    run_name="exp1",
+    n_ctx=16,
+    ctx_init="",
+    class_token_position="end",
+    csc=False,
+):
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    # available models = ['RN50', 'RN101', 'RN50x4', 'RN50x16', 'RN50x64', 'ViT-B/32', 'ViT-B/16', 'ViT-L/14', 'ViT-L/14@336px']
+    model, preprocess = clip.load("ViT-B/16", device=device)
+    
+    # Create a logger for the experiment
+    writer = SummaryWriter(log_dir=f"runs/{run_name}")
+    
+    # get the three datasets
+    train_set, val_set, test_set = get_data(transform=preprocess)
+
+    # split classes into base and novel
+    base_classes, novel_classes = base_novel_categories(train_set)
+    visualize_base_and_novel_classes()
+
+    # split the three datasets
+    train_base, _ = split_data(train_set, base_classes) # Dal training set ottengo tutti i dati che contengono base class
+    val_base, _ = split_data(val_set, base_classes) # Dal validation set ottengo tutti i dati che contengono base class
+    test_base, test_novel = split_data(test_set, base_classes) # Dal test set ottengo divise tutti i dati che riguardano le base e le novel class
+
+    train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=False, num_workers=8)
+    val_loader = torch.utils.data.DataLoader(val_base, batch_size=test_batch_size, shuffle=False, num_workers=8)
+    base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=8)
+    novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=8)
+    
+    # Instantiate the network and move it to the chosen device (GPU)
+    net = CoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position, csc=csc).to(device)
+
+    # Congeliamo tutte le parti della rete che non riguardano il PromptLearner
+    print("Turning off gradients in both the image and the text encoder")
+    for name, param in net.named_parameters():
+        if "prompt_learner" not in name:
+            param.requires_grad_(False)
+
+    print(f"Total parameters: {sum(p.numel() for p in net.parameters()):,}")
+    print(f"Total trainable parameters: {sum(p.numel() for p in net.parameters() if p.requires_grad):,}")
+
+    # Instantiate the optimizer
+    warmup_lr = 1e-5
+    optimizer = get_optimizer(net, warmup_lr, weight_decay, momentum)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs-1)
+    warmup_epochs = 1
+
+    # Define the cost function
+    cost_function = get_cost_function()
+
+    # Computes evaluation results before training
+    print("Before training, we evaluate the model on training, validation and test set for the base classes:")
+
+    train_loss, train_accuracy = test_step(net, train_loader, cost_function, base_classes, device)
+    val_loss, val_accuracy = test_step(net, val_loader, cost_function, base_classes, device)
+    test_loss, test_accuracy = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+
+    # Log to TensorBoard
+    log_values(writer, -1, train_loss, train_accuracy, "train")
+    log_values(writer, -1, val_loss, val_accuracy, "validation")
+    log_values(writer, -1, test_loss, test_accuracy, "test")
+
+    print(f"\tTraining loss {train_loss:.5f}, Training accuracy {train_accuracy:.2f}")
+    print(f"\tValidation loss {val_loss:.5f}, Validation accuracy {val_accuracy:.2f}")
+    print(f"\tTest loss {test_loss:.5f}, Test accuracy {test_accuracy:.2f}")
+
+    best_accuracy = 0.00
+
+    # For each epoch, train the network and then compute evaluation results
+    for e in range(epochs): # 0...199
+        print("Epoch: ", e)
+        if e == warmup_epochs: # All'epoca 1 (sarebbe la seconda) re-imposto il learning rate al vero learning rate
+            for param_group in optimizer.param_groups:
+                param_group["lr"] = learning_rate
+        train_loss, train_accuracy = training_step(net, train_loader, optimizer, cost_function, base_classes, device)
+        if e % 5 == 0:
+            val_loss, val_accuracy = test_step(net, val_loader, cost_function, base_classes, device)
+            log_values(writer, e, val_loss, val_accuracy, "validation")
+            if val_accuracy > best_accuracy:
+                best_accuracy = val_accuracy
+                best_model = copy.deepcopy(model.state_dict())
+                torch.save(best_model, 'best_model.pth')
+        if e >= warmup_epochs: # Uso lo scheduler solo dopo la prima epoca
+            scheduler.step()
+        log_values(writer, e, train_loss, train_accuracy, "train")
+
+    # Carica il migliore modello
+    model.load_state_dict(torch.load('best_model.pth'))
+
+    # Compute final evaluation results
+    print("After training, we evaluate the best model on training, validation and test set for the base classes:")
+    
+    train_loss, train_accuracy = test_step(net, train_loader, cost_function, base_classes, device)
+    val_loss, val_accuracy = test_step(net, val_loader, cost_function, base_classes, device)
+    test_loss, base_accuracy = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+
+    log_values(writer, epochs, train_loss, train_accuracy, "train")
+    log_values(writer, epochs, val_loss, val_accuracy, "validation")
+    log_values(writer, epochs, test_loss, base_accuracy, "test")
+    print(f"\tTraining loss {train_loss:.5f}, Training accuracy {train_accuracy:.2f}")
+    print(f"\tValidation loss {val_loss:.5f}, Validation accuracy {val_accuracy:.2f}")
+    print(f"\tTest loss {test_loss:.5f}, Test accuracy {base_accuracy:.2f}")
+    
+    print("Then we test on the novel classes:")
+    test_loss, novel_accuracy = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
+    
+    print(f"Base classes accuracy: {base_accuracy:.2f}%")
+    print(f"Novel classes accuracy: {novel_accuracy:.2f}%")
+    print(f"Harmonic Mean: {harmonic_mean(base_accuracy, novel_accuracy):.2f}%")
+
+    writer.close() # Closes the logger
+
+def harmonic_mean(base_accuracy, novel_accuracy):
+    if base_accuracy + novel_accuracy == 0:
+        return 0
+    numerator = 2
+    denominator = 1 / base_accuracy + 1 / novel_accuracy
+    hm = numerator / denominator
+    return hm
+
