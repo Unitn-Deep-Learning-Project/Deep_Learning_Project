@@ -17,4 +17,4 @@ from functions import *
 # warmup trick
 
 if __name__ == "__main__":
-    main_coop(100, 32, 0.002, 0.0015, 0.9, 200, "exp_1", 16, "", "end", False)
+    main_coop(100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 16, "", "middle")

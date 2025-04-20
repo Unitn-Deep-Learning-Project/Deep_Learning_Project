@@ -27,7 +27,7 @@ def get_cost_function():
 def training_step(net, data_loader, optimizer, cost_function, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
-    cumulative_accuracy = 0.
+    cumulative_accuracy = 0.0
 
     # Set the network to training mode
     net.train()
@@ -114,6 +114,7 @@ def main_coop(
     weight_decay=0.0005,
     momentum=0.9,
     epochs=200,
+    patience=3,
     run_name="exp1",
     n_ctx=16,
     ctx_init="",
@@ -121,14 +122,14 @@ def main_coop(
     csc=False,
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    # available models = ['RN50', 'RN101', 'RN50x4', 'RN50x16', 'RN50x64', 'ViT-B/32', 'ViT-B/16', 'ViT-L/14', 'ViT-L/14@336px']
-    model, preprocess = clip.load("ViT-B/16", device=device)
-    
+    # Instantiate the network and move it to the chosen device (GPU)
+    net = CoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position,csc=csc).to(device)
+
     # Create a logger for the experiment
     writer = SummaryWriter(log_dir=f"runs/{run_name}")
     
     # get the three datasets
-    train_set, val_set, test_set = get_data(transform=preprocess)
+    train_set, val_set, test_set = get_data(transform=net.preprocess)
 
     # split classes into base and novel
     base_classes, novel_classes = base_novel_categories(train_set)
@@ -136,16 +137,14 @@ def main_coop(
 
     # split the three datasets
     train_base, _ = split_data(train_set, base_classes) # Dal training set ottengo tutti i dati che contengono base class
-    val_base, _ = split_data(val_set, base_classes) # Dal validation set ottengo tutti i dati che contengono base class
+    val_base, val_novel = split_data(val_set, base_classes) # Dal validation set ottengo tutti i dati che contengono base class
     test_base, test_novel = split_data(test_set, base_classes) # Dal test set ottengo divise tutti i dati che riguardano le base e le novel class
 
-    train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=False, num_workers=8)
-    val_loader = torch.utils.data.DataLoader(val_base, batch_size=test_batch_size, shuffle=False, num_workers=8)
-    base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=8)
-    novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=8)
-    
-    # Instantiate the network and move it to the chosen device (GPU)
-    net = CoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position, csc=csc).to(device)
+    train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=False, num_workers=6)
+    base_class_val_loader = torch.utils.data.DataLoader(val_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
+    novel_class_val_loader = torch.utils.data.DataLoader(val_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
+    base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
+    novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
 
     # Congeliamo tutte le parti della rete che non riguardano il PromptLearner
     print("Turning off gradients in both the image and the text encoder")
@@ -161,6 +160,7 @@ def main_coop(
     optimizer = get_optimizer(net, warmup_lr, weight_decay, momentum)
     scheduler = CosineAnnealingLR(optimizer, T_max=epochs-1)
     warmup_epochs = 1
+    tmp_patience = patience
 
     # Define the cost function
     cost_function = get_cost_function()
@@ -168,18 +168,18 @@ def main_coop(
     # Computes evaluation results before training
     print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
-    train_loss, train_accuracy = test_step(net, train_loader, cost_function, base_classes, device)
-    val_loss, val_accuracy = test_step(net, val_loader, cost_function, base_classes, device)
-    test_loss, test_accuracy = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+    base_train_loss, base_train_accuracy = test_step(net, train_loader, cost_function, base_classes, device)
+    base_val_loss, base_val_accuracy = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+    base_test_loss, base_test_accuracy = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
     # Log to TensorBoard
-    log_values(writer, -1, train_loss, train_accuracy, "train")
-    log_values(writer, -1, val_loss, val_accuracy, "validation")
-    log_values(writer, -1, test_loss, test_accuracy, "test")
+    log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
+    log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
+    log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
 
-    print(f"\tTraining loss {train_loss:.5f}, Training accuracy {train_accuracy:.2f}")
-    print(f"\tValidation loss {val_loss:.5f}, Validation accuracy {val_accuracy:.2f}")
-    print(f"\tTest loss {test_loss:.5f}, Test accuracy {test_accuracy:.2f}")
+    print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
     best_accuracy = 0.00
 
@@ -189,41 +189,56 @@ def main_coop(
         if e == warmup_epochs: # All'epoca 1 (sarebbe la seconda) re-imposto il learning rate al vero learning rate
             for param_group in optimizer.param_groups:
                 param_group["lr"] = learning_rate
-        train_loss, train_accuracy = training_step(net, train_loader, optimizer, cost_function, base_classes, device)
+    
+        base_train_loss, base_train_accuracy = training_step(net, train_loader, optimizer, cost_function, base_classes, device)
+        log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
+
         if e % 5 == 0:
-            val_loss, val_accuracy = test_step(net, val_loader, cost_function, base_classes, device)
-            log_values(writer, e, val_loss, val_accuracy, "validation")
-            if val_accuracy > best_accuracy:
-                best_accuracy = val_accuracy
-                best_model = copy.deepcopy(model.state_dict())
-                torch.save(best_model, 'best_model.pth')
+            base_val_loss, base_val_accuracy = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+            novel_val_loss, novel_val_accuracy = test_step(net, novel_class_val_loader, cost_function, novel_classes, device)
+            log_values(writer, e, base_val_loss, base_val_accuracy, "validation_base")
+            log_values(writer, e, novel_val_loss, novel_val_accuracy, "validation_novel")
+
+            if novel_val_accuracy > best_accuracy:
+                best_accuracy = novel_val_accuracy
+                torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best.pth')
+                tmp_patience = patience
+            else:
+                tmp_patience = tmp_patience - 1
+
+            if tmp_patience <= 0:
+                print("EARLY STOPPING")
+                break
+    
         if e >= warmup_epochs: # Uso lo scheduler solo dopo la prima epoca
             scheduler.step()
-        log_values(writer, e, train_loss, train_accuracy, "train")
 
     # Carica il migliore modello
-    model.load_state_dict(torch.load('best_model.pth'))
-
+    net.prompt_learner.load_state_dict(torch.load('prompt_learner_best.pth'))
+    
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
-    
-    train_loss, train_accuracy = test_step(net, train_loader, cost_function, base_classes, device)
-    val_loss, val_accuracy = test_step(net, val_loader, cost_function, base_classes, device)
-    test_loss, base_accuracy = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
-    log_values(writer, epochs, train_loss, train_accuracy, "train")
-    log_values(writer, epochs, val_loss, val_accuracy, "validation")
-    log_values(writer, epochs, test_loss, base_accuracy, "test")
-    print(f"\tTraining loss {train_loss:.5f}, Training accuracy {train_accuracy:.2f}")
-    print(f"\tValidation loss {val_loss:.5f}, Validation accuracy {val_accuracy:.2f}")
-    print(f"\tTest loss {test_loss:.5f}, Test accuracy {base_accuracy:.2f}")
-    
+    base_train_loss, base_train_accuracy = test_step(net, train_loader, cost_function, base_classes, device)
+    base_val_loss, base_val_accuracy = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+    base_test_loss, base_test_accuracy = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+
+    log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
+    log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
+    log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
+    print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+
+
     print("Then we test on the novel classes:")
-    test_loss, novel_accuracy = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
-    
-    print(f"Base classes accuracy: {base_accuracy:.2f}%")
-    print(f"Novel classes accuracy: {novel_accuracy:.2f}%")
-    print(f"Harmonic Mean: {harmonic_mean(base_accuracy, novel_accuracy):.2f}%")
+
+    novel_test_loss, novel_test_accuracy = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
+    print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
+
+    print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
+    print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
+    print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
     writer.close() # Closes the logger
 

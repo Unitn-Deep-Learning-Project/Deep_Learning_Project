@@ -111,7 +111,6 @@ class PromptLearner(nn.Module):
                 ],
                 dim=1,
             )
-            
         elif self.class_token_position == "middle":
             half_n_ctx = self.n_ctx // 2
             prompts = []
@@ -134,7 +133,6 @@ class PromptLearner(nn.Module):
                 )
                 prompts.append(prompt)
             prompts = torch.cat(prompts, dim=0)
-
         elif self.class_token_position == "front":
             prompts = []
             for i in range(self.n_cls):
@@ -154,7 +152,6 @@ class PromptLearner(nn.Module):
                 )
                 prompts.append(prompt)
             prompts = torch.cat(prompts, dim=0)
-            
         else:
             raise ValueError
 
@@ -163,8 +160,8 @@ class PromptLearner(nn.Module):
 class CoOpClip(nn.Module):
     def __init__(self, classnames, n_ctx, ctx_init, class_token_position, csc=False):
         super().__init__()
-        clip_model, _ = clip.load("RN50")
-        # clip_model = clip_model.cpu()
+        # available models = ['RN50', 'RN101', 'RN50x4', 'RN50x16', 'RN50x64', 'ViT-B/32', 'ViT-B/16', 'ViT-L/14', 'ViT-L/14@336px']
+        clip_model, preprocess = clip.load("ViT-B/16")
         clip_model = clip_model.float()
 
         self.prompt_learner = PromptLearner(clip_model, classnames, n_ctx, ctx_init, class_token_position, csc=csc)
@@ -172,6 +169,7 @@ class CoOpClip(nn.Module):
         self.image_encoder = clip_model.visual
         self.text_encoder = TextEncoder(clip_model)
         self.logit_scale = clip_model.logit_scale
+        self.preprocess = preprocess
 
     def forward(self, image):
         image_features = self.image_encoder(image)
