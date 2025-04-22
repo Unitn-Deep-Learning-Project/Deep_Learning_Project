@@ -14,7 +14,5 @@ from tqdm import tqdm
 # Import everything from functions.py file
 from functions import *
 
-# warmup trick
-
 if __name__ == "__main__":
-    main_coop(100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 16, "", "middle")
+    main_coop(100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 16, "", "middle", False, True)

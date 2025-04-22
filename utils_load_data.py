@@ -9,6 +9,7 @@ from skimage import io
 import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from tqdm import tqdm
+from torchvision import transforms
 
 CLASS_NAMES = ["pink primrose", "hard-leaved pocket orchid", "canterbury bells", "sweet pea", "english marigold", "tiger lily", "moon orchid", "bird of paradise", "monkshood", "globe thistle", "snapdragon", "colt's foot", "king protea", "spear thistle", "yellow iris", "globe-flower", "purple coneflower", "peruvian lily", "balloon flower", "giant white arum lily", "fire lily", "pincushion flower", "fritillary", "red ginger", "grape hyacinth", "corn poppy", "prince of wales feathers", "stemless gentian", "artichoke", "sweet william", "carnation", "garden phlox", "love in the mist", "mexican aster", "alpine sea holly", "ruby-lipped cattleya", "cape flower", "great masterwort", "siam tulip", "lenten rose", "barbeton daisy", "daffodil", "sword lily", "poinsettia", "bolero deep blue", "wallflower", "marigold", "buttercup", "oxeye daisy", "common dandelion", "petunia", "wild pansy", "primula", "sunflower", "pelargonium", "bishop of llandaff", "gaura", "geranium", "orange dahlia", "pink-yellow dahlia?", "cautleya spicata", "japanese anemone", "black-eyed susan", "silverbush", "californian poppy", "osteospermum", "spring crocus", "bearded iris", "windflower", "tree poppy", "gazania", "azalea", "water lily", "rose", "thorn apple", "morning glory", "passion flower", "lotus", "toad lily", "anthurium", "frangipani", "clematis", "hibiscus", "columbine", "desert-rose", "tree mallow", "magnolia", "cyclamen", "watercress", "canna lily", "hippeastrum", "bee balm", "ball moss", "foxglove", "bougainvillea", "camellia", "mallow", "mexican petunia", "bromelia", "blanket flower", "trumpet creeper", "blackberry lily"]
 
@@ -17,8 +18,15 @@ def log_values(writer, step, loss, accuracy, prefix):
     writer.add_scalar(f"{prefix}/loss", loss, step)
     writer.add_scalar(f"{prefix}/accuracy", accuracy, step)
 
+def online_augment(image, preprocess):
+    augment_transform = transforms.Compose([
+        transforms.RandomAffine(degrees=(0, 3), translate=(0.02, 0.02), scale=(0.95, 1.05)),
+        transforms.RandomHorizontalFlip(p=0.2),
+    ])
+    image = augment_transform(image)
+    return preprocess(image)
 
-def get_data(data_dir="./data", transform=None):
+def get_data(transform=None, data_dir="./data"):
     """Load Flowers102 train, validation and test sets.
     Args:
         data_dir (str): Directory where the dataset will be stored.
@@ -26,7 +34,7 @@ def get_data(data_dir="./data", transform=None):
     Returns:
         tuple: A tuple containing the train, validation, and test sets.
     """
-    train = torchvision.datasets.Flowers102(root=data_dir, split="train", download=True, transform=transform)
+    train = torchvision.datasets.Flowers102(root=data_dir, split="train", download=True, transform=lambda x: online_augment(x, transform))
     val = torchvision.datasets.Flowers102(root=data_dir, split="val", download=True, transform=transform)
     test = torchvision.datasets.Flowers102(root=data_dir, split="test", download=True, transform=transform)
     return train, val, test
