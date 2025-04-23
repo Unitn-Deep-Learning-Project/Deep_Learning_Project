@@ -15,4 +15,5 @@ from tqdm import tqdm
 from functions import *
 
 if __name__ == "__main__":
-    main_coop(100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 16, "", "middle", False, True)
+    #main_cocoop(8, 4, 0.002, 0.0125, 0.9, 30, 3, "exp_4", 6, "A close-up photo of the flower", True) # Nel paper consigliavano di usare context vector più corti (4) e inizializzare il contesto con qualcosa di significativo rispetto al task. Qui avevo ottenuto 80-81% di harmonic mean se non sbaglio
+    main_cocoop(8, 4, 0.002, 0.0125, 0.9, 30, 3, "exp_4", 16, "", True)

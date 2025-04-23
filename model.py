@@ -3,9 +3,11 @@
 
 import torch
 import torch.nn as nn
+from collections import OrderedDict
 from torch.utils.tensorboard import SummaryWriter
 import torchvision
 from PIL import Image
+from torch.nn import functional as F
 from skimage import io
 import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
@@ -18,169 +20,147 @@ class TextEncoder(nn.Module):
         self.positional_embedding = clip_model.positional_embedding
         self.ln_final = clip_model.ln_final # Layer di normalizzazione finale
         self.text_projection = clip_model.text_projection # Matrice che serve a mappare gli embedding restituiti dall'encoder in uno spazio di dimensione confrontabile a quello delle immagini
+        self.dtype = clip_model.dtype
 
     def forward(self, prompts, tokenized_prompts):
         x = prompts + self.positional_embedding
         x = x.permute(1, 0, 2)  # [batch_size, n_ctx, transformer.width] -> [n_ctx, batch_size, transformer.width]
         x = self.transformer(x)
         x = x.permute(1, 0, 2)  # [n_ctx, batch_size, transformer.width] -> [batch_size, n_ctx, transformer.width]
-        x = self.ln_final(x)
+        x = self.ln_final(x).type(self.dtype)
         # Take features from the eot embedding (eot_token is the highest number in each sequence)
         x = x[torch.arange(x.shape[0]), tokenized_prompts.argmax(dim=-1)] @ self.text_projection # [num_classes, embeddings]
 
         return x
         
-# [SOS] + [context] + [class name] + [EOS] è la struttura del prompt, dove [SOS] è il token d'inizio della sequenza, mentre [EOS] è il token di fine della sequenza. [class name] decidiamo un po' noi dove metterlo.
 class PromptLearner(nn.Module):
-    def __init__(self, clip_model, classnames, n_ctx, ctx_init, class_token_position, csc=False):
+    def __init__(self, clip_model, classnames, n_ctx, ctx_init, prec="fp16"):
         super().__init__()
-        n_cls = len(classnames) # Ottengo il numero di classi
-        ctx_dim = clip_model.ln_final.weight.shape[0] # Dimensione dell’embedding dei token testuali
-        clip_imsize = clip_model.visual.input_resolution # Dimensione immagine accettata dal visual encoder
+        n_cls = len(classnames)  # Ottengo il numero di classi
+        ctx_dim = clip_model.ln_final.weight.shape[0]  # Dimensione dell’embedding dei token testuali
+        vis_dim = clip_model.visual.output_dim  # Output del visual encoder (necessario per meta_net)
         _tokenizer = _Tokenizer()
 
-        if ctx_init: # ctx_init è il contesto d'inizializzazione se l'abbiamo inserito. Es: "a_photo_of"
-            ctx_init = ctx_init.replace("_", " ") # Sostituisce gli underscore con spazi -> "a photo of"
-            n_ctx = len(ctx_init.split(" ")) # Si ottengono il numero di parole del contesto
-            prompt = clip.tokenize(ctx_init).to(clip_model.token_embedding.weight.device) # Tokenizza la stringa ctx_init usando il tokenizer di CLIP. Ogni parola è convertita in un id
+        dtype = torch.float16 if prec == "fp16" else torch.float32
+
+        if ctx_init:
+            ctx_init = ctx_init.replace("_", " ")
+            n_ctx = len(ctx_init.split(" "))
+            prompt = clip.tokenize(ctx_init).to(clip_model.token_embedding.weight.device)
             with torch.no_grad():
-                embedding = clip_model.token_embedding(prompt) # Dalla rappresentazione numerica del contesto otteniamo gli embedding (catturano il significato semantico dei token). Si ha un vettore numerico, per ogni token
-            ctx_vectors = embedding[0, 1 : 1 + n_ctx, :] # Escludo gli embedding che riguardano il token [SOS] e [EOS]
+                embedding = clip_model.token_embedding(prompt).type(dtype)
+            ctx_vectors = embedding[0, 1 : 1 + n_ctx, :]  # Escludo [SOS] e [EOS]
             prompt_prefix = ctx_init
-        else: # non abbiamo inserito alcuni contesto d'inizializzazione
-            if csc: # Se abbiamo scelto di usare il class specific context (ogni classe ha il suo contesto)
-                print("Initializing class-specific contexts")
-                ctx_vectors = torch.empty(n_cls, n_ctx, ctx_dim) # [n_cls, n_ctx, ctx_dim]
-            else: # Tutte le classi condividono lo stesso contesto
-                print("Initializing a generic context")
-                ctx_vectors = torch.empty(n_ctx, ctx_dim) # [n_ctx, ctx_dim]
-            # Nota: in ogni caso ogni token avrà un embedding di dimensione ctx_dim (512)
-            torch.nn.init.normal_(ctx_vectors, std=0.02) # Si inizializza casualmente ctx_vectors con una distribuzione gaussian con deviazione standard 0.02
-            prompt_prefix = " ".join(["X"] * n_ctx) # Otteniamo la stringa "X X X X X", con tante X quante sono il numero di parole nel contesto
+        else:
+            print("Initializing a generic context")
+            ctx_vectors = torch.empty(n_ctx, ctx_dim, dtype=dtype)
+            torch.nn.init.normal_(ctx_vectors, std=0.02)  # Inizializzazione random
+            prompt_prefix = " ".join(["X"] * n_ctx)
 
         print(f"Initial context: '{prompt_prefix}'")
         print(f"Number of context words (tokens): {n_ctx}")
 
-        # These are the `prompts` we want to optimize
-        self.ctx = nn.Parameter(ctx_vectors) # Contassegniamo il tensore come un parametro di un modello, in quanto deve essere imparato e ottimizzato
+        # Questi sono i context da ottimizzare (adesso condivisi da tutte le classi)
+        self.ctx = nn.Parameter(ctx_vectors)  # [n_ctx, ctx_dim]
 
-        classnames = [name.replace("_", " ") for name in classnames] # Lista che contiene i nomi di tutte le classi
-        name_lens = [len(_tokenizer.encode(name)) for name in classnames] # Lista che contiene il numero di token generati per ogni nome di classe.
-        prompts = [prompt_prefix + " " + name + "." for name in classnames] # Lista che contiene i prompt per ogni classe. Es: ["a photo of a dog", "a photo of a dick", ...]
+        # meta_net genera uno shift condizionato all’immagine
+        self.meta_net = nn.Sequential(OrderedDict([
+            ("linear1", nn.Linear(vis_dim, vis_dim // 16)),
+            ("relu", nn.ReLU(inplace=True)),
+            ("linear2", nn.Linear(vis_dim // 16, ctx_dim)),
+        ]))
 
-        # print("+++")
-        # print("Prompts:")
-        # for p in prompts:
-        #     print(p)
-        # print("+++")
+        if prec == "fp16":
+            self.meta_net.half()
 
-        tokenized_prompts = torch.cat([clip.tokenize(p) for p in prompts]).to(clip_model.token_embedding.weight.device) # Matrice in cui ogni riga contiene la tokenizzazione di un prompt
+        classnames = [name.replace("_", " ") for name in classnames]
+        name_lens = [len(_tokenizer.encode(name)) for name in classnames]
+        prompts = [prompt_prefix + " " + name + "." for name in classnames]
+
+        tokenized_prompts = torch.cat([clip.tokenize(p) for p in prompts]).to(clip_model.token_embedding.weight.device)
 
         with torch.no_grad():
-            embedding = clip_model.token_embedding(tokenized_prompts) # Otteniamo gli embedding dei token dei prompt tokenizzati
+            embedding = clip_model.token_embedding(tokenized_prompts).type(dtype)
 
-        # These token vectors will be saved when in save_model(),
-        # but they should be ignored in load_model() as we want to use
-        # those computed using the current class names
-        # register_buffer registra un tensore all'interno del modulo (nn.Module) senza trattarlo come un parametro addestrabile.
-        # utile per valori che vuoi salvare nello stato del modello, ma che non devono essere aggiornati durante il training.
-        self.register_buffer("token_prefix", embedding[:, :1, :])  # Salviamo il token SOS
-        self.register_buffer("token_suffix", embedding[:, 1 + n_ctx :, :])  # Salviamo il token di CLS (di classe), EOS
+        self.register_buffer("token_prefix", embedding[:, :1, :])  # Token [SOS]
+        self.register_buffer("token_suffix", embedding[:, 1 + n_ctx :, :])  # Token CLS, [EOS]
 
         self.n_cls = n_cls
         self.n_ctx = n_ctx
         self.tokenized_prompts = tokenized_prompts
         self.name_lens = name_lens
-        self.class_token_position = class_token_position
 
-    def forward(self):
-        prefix = self.token_prefix
-        suffix = self.token_suffix
-        ctx = self.ctx
+    def construct_prompts(self, ctx, prefix, suffix, label=None):
+        # Costruisce i prompt concatenando i token [SOS], i context shiftati e il nome della classe
+        if label is not None:
+            prefix = prefix[label]
+            suffix = suffix[label]
 
-        # If CoOp, expand the ctx for all classes
-        if ctx.dim() == 2: # Se ctx è formato così: [n_ctx, ctx_dim] (tutte le classi condividono lo stesso contesto)
-            ctx = ctx.unsqueeze(0).expand(self.n_cls, -1, -1) # [1, n_ctx, ctx_dim] -> [n_cls, n_ctx, ctx_dim] Abbiamo sostanzialmente espanso il tensore lungo la prima dimensione (1), ottenendo quindi un tensore
-
-        if self.class_token_position == "end":
-            prompts = torch.cat( # I tensori sono uniti lungo la dimensione 1 e quindi il tensore finale avrà dimensione [n_cls, 1 + n_ctx + *, dim]
-                [
-                    prefix,  # (n_cls, 1, dim)
-                    ctx,     # (n_cls, n_ctx, dim)
-                    suffix,  # (n_cls, *, dim)
-                ],
-                dim=1,
-            )
-        elif self.class_token_position == "middle":
-            half_n_ctx = self.n_ctx // 2
-            prompts = []
-            for i in range(self.n_cls):
-                name_len = self.name_lens[i]
-                prefix_i = prefix[i: i + 1, :, :]
-                class_i = suffix[i: i + 1, :name_len, :]
-                suffix_i = suffix[i: i + 1, name_len:, :]
-                ctx_i_half1 = ctx[i: i + 1, :half_n_ctx, :]
-                ctx_i_half2 = ctx[i: i + 1, half_n_ctx:, :]
-                prompt = torch.cat(
-                    [
-                        prefix_i,  # (1, 1, dim)
-                        ctx_i_half1,  # (1, n_ctx//2, dim)
-                        class_i,  # (1, name_len, dim)
-                        ctx_i_half2,  # (1, n_ctx//2, dim)
-                        suffix_i,  # (1, *, dim)
-                    ],
-                    dim=1,
-                )
-                prompts.append(prompt)
-            prompts = torch.cat(prompts, dim=0)
-        elif self.class_token_position == "front":
-            prompts = []
-            for i in range(self.n_cls):
-                name_len = self.name_lens[i]
-                prefix_i = prefix[i: i + 1, :, :]
-                class_i = suffix[i: i + 1, :name_len, :]
-                suffix_i = suffix[i: i + 1, name_len:, :]
-                ctx_i = ctx[i: i + 1, :, :]
-                prompt = torch.cat(
-                    [
-                        prefix_i,  # (1, 1, dim)
-                        class_i,  # (1, name_len, dim)
-                        ctx_i,  # (1, n_ctx, dim)
-                        suffix_i,  # (1, *, dim)
-                    ],
-                    dim=1,
-                )
-                prompts.append(prompt)
-            prompts = torch.cat(prompts, dim=0)
-        else:
-            raise ValueError
+        prompts = torch.cat([
+            prefix,   # [dim0, 1, ctx_dim]
+            ctx,      # [dim0, n_ctx, ctx_dim]
+            suffix    # [dim0, *, ctx_dim]
+        ], dim=1)
 
         return prompts
 
-class CoOpClip(nn.Module):
-    def __init__(self, classnames, n_ctx, ctx_init, class_token_position, csc=False):
+    def forward(self, im_features):
+        prefix = self.token_prefix  # [n_cls, 1, ctx_dim]
+        suffix = self.token_suffix  # [n_cls, *, ctx_dim]
+        ctx = self.ctx              # [n_ctx, ctx_dim]
+
+        # Adattiamo il contesto in base alla feature dell'immagine
+        bias = self.meta_net(im_features)  # [batch_size, ctx_dim]
+        bias = bias.unsqueeze(1)           # [batch_size, 1, ctx_dim]
+        ctx = ctx.unsqueeze(0)             # [1, n_ctx, ctx_dim]
+        ctx_shifted = ctx + bias           # [batch_size, n_ctx, ctx_dim]
+
+        prompts = []
+        for ctx_shifted_i in ctx_shifted:
+            ctx_i = ctx_shifted_i.unsqueeze(0).expand(self.n_cls, -1, -1)  # Copia il contesto per tutte le classi
+            pts_i = self.construct_prompts(ctx_i, prefix, suffix)  # [n_cls, n_tkn, ctx_dim]
+            prompts.append(pts_i)
+        prompts = torch.stack(prompts)  # [batch_size, n_cls, n_tkn, ctx_dim]
+
+        return prompts
+
+class CoCoOpClip(nn.Module):
+    def __init__(self, classnames, n_ctx, ctx_init, prec="fp32"):
         super().__init__()
         # available models = ['RN50', 'RN101', 'RN50x4', 'RN50x16', 'RN50x64', 'ViT-B/32', 'ViT-B/16', 'ViT-L/14', 'ViT-L/14@336px']
         clip_model, preprocess = clip.load("ViT-B/16")
-        clip_model = clip_model.float()
+        clip_model.float()
 
-        self.prompt_learner = PromptLearner(clip_model, classnames, n_ctx, ctx_init, class_token_position, csc=csc)
+        if prec == "fp16":
+            clip_model.half()  # Impostiamo il modello in fp32 inizialmente
+
+        self.prompt_learner = PromptLearner(clip_model, classnames, n_ctx, ctx_init, prec)  # Adattata per ricevere cfg
         self.tokenized_prompts = self.prompt_learner.tokenized_prompts
         self.image_encoder = clip_model.visual
         self.text_encoder = TextEncoder(clip_model)
         self.logit_scale = clip_model.logit_scale
         self.preprocess = preprocess
+        self.dtype = clip_model.dtype  # Per supporto a FP16
 
     def forward(self, image):
-        image_features = self.image_encoder(image)
-
-        prompts = self.prompt_learner()
         tokenized_prompts = self.tokenized_prompts
-        text_features = self.text_encoder(prompts, tokenized_prompts)
-
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-        text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-
         logit_scale = self.logit_scale.exp()
-        logits = logit_scale * image_features @ text_features.t()
+
+        # Converto le immagini al tipo di dato corretto
+        image_features = self.image_encoder(image.to(self.dtype))  # Casting al dtype corretto (es. fp16)
+        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+
+        # Chiamo il prompt_learner, passando l'immagine
+        prompts = self.prompt_learner(image_features)  # Prompt condizionati su ciascuna immagine
+
+        logits = []
+        for pts_i, imf_i in zip(prompts, image_features):
+            # Genero le caratteristiche del testo
+            text_features = self.text_encoder(pts_i, tokenized_prompts)
+            text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+            # Calcolo il prodotto scalare tra immagine e testo
+            l_i = logit_scale * imf_i @ text_features.t()
+            logits.append(l_i)
+        logits = torch.stack(logits)
+
         return logits

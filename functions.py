@@ -115,7 +115,7 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100, (all_preds, all_labels)
 
-def main_coop(
+def main_cocoop(
     test_batch_size=100,
     train_batch_size=32,
     learning_rate=0.002,
@@ -126,13 +126,15 @@ def main_coop(
     run_name="exp1",
     n_ctx=16,
     ctx_init="",
-    class_token_position="end",
-    csc=False,
     train_model=True
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    #torch.cuda.empty_cache()
+    #torch.cuda.reset_peak_memory_stats()
+
     # Instantiate the network and move it to the chosen device (GPU)
-    net = CoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position,csc=csc).to(device)
+    net = CoCoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
 
     # Create a logger for the experiment
     writer = SummaryWriter(log_dir=f"runs/{run_name}")
