@@ -15,4 +15,6 @@ from tqdm import tqdm
 from functions import *
 
 if __name__ == "__main__":
-    main_coop(100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 16, "", "middle", False, True)
+    main_eco(1, 100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_1", 2, 6, ["a close-up photo of a vibrant", "a detailed colored flower of type"], "end", False, True) # 84.17%
+    main_eco(1, 100, 32, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 2, 4, ["a photo of a", "a flower of type"], "end", False, True) # 83.63%
+    #main_coop(1, 1, 0.002, 0.0125, 0.9, 200, 3, "exp_2", 6,4, ["a photo of a", "a flower of type", "a bloom of type", "a picture of a", "close-up picture of a", "close-up photo of a"], "end", False, True) # La GPU non ha abbastanza spazio

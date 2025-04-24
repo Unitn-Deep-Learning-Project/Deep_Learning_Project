@@ -80,6 +80,7 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
 
     # Set the network to evaluation mode
     net.eval()
+    net.update_mean_text_features()
 
     contig_cat2idx = {cat: idx for idx, cat in enumerate(class_index)}
 
@@ -115,7 +116,8 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100, (all_preds, all_labels)
 
-def main_coop(
+def main_eco(
+    eval_interval=5,
     test_batch_size=100,
     train_batch_size=32,
     learning_rate=0.002,
@@ -124,6 +126,7 @@ def main_coop(
     epochs=200,
     patience=3,
     run_name="exp1",
+    n_prm=4,
     n_ctx=16,
     ctx_init="",
     class_token_position="end",
@@ -131,8 +134,12 @@ def main_coop(
     train_model=True
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    torch.cuda.empty_cache()
+    torch.cuda.reset_peak_memory_stats()
+
     # Instantiate the network and move it to the chosen device (GPU)
-    net = CoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position,csc=csc).to(device)
+    net = CoOpClip(classnames=CLASS_NAMES, n_prm=n_prm, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position,csc=csc).to(device)
 
     # Create a logger for the experiment
     writer = SummaryWriter(log_dir=f"runs/{run_name}")
@@ -206,7 +213,7 @@ def main_coop(
             base_train_loss, base_train_accuracy = training_step(net, train_loader, optimizer, cost_function, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
-            if e % 5 == 0:
+            if e % eval_interval == 0:
                 base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
                 novel_val_loss, novel_val_accuracy, _ = test_step(net, novel_class_val_loader, cost_function, novel_classes, device)
                 f1_accuracy = harmonic_mean(base_val_accuracy, novel_val_accuracy)
@@ -215,7 +222,7 @@ def main_coop(
 
                 if f1_accuracy > best_accuracy:
                     best_accuracy = f1_accuracy
-                    torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best.pth')
+                    torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best_' + run_name + '.pth')
                     tmp_patience = patience
                 else:
                     tmp_patience = tmp_patience - 1
@@ -228,7 +235,7 @@ def main_coop(
                 scheduler.step()
 
     # Carica il migliore modello
-    net.prompt_learner.load_state_dict(torch.load('prompt_learner_best.pth', map_location=torch.device(device)))
+    net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
 
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
