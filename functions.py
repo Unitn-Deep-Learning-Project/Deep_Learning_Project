@@ -116,6 +116,7 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
     return cumulative_loss / samples, cumulative_accuracy / samples * 100, (all_preds, all_labels)
 
 def main_cocoop(
+    eval_interval=5,
     test_batch_size=100,
     train_batch_size=32,
     learning_rate=0.002,
@@ -208,7 +209,7 @@ def main_cocoop(
             base_train_loss, base_train_accuracy = training_step(net, train_loader, optimizer, cost_function, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
-            if e % 5 == 0:
+            if e % eval_interval == 0:
                 base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
                 novel_val_loss, novel_val_accuracy, _ = test_step(net, novel_class_val_loader, cost_function, novel_classes, device)
                 f1_accuracy = harmonic_mean(base_val_accuracy, novel_val_accuracy)
