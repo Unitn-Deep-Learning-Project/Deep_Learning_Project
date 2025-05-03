@@ -130,9 +130,10 @@ def main_cocoop(
     train_model=True
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
-
-    #torch.cuda.empty_cache()
-    #torch.cuda.reset_peak_memory_stats()
+    
+    if device == "cuda":
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
 
     # Instantiate the network and move it to the chosen device (GPU)
     net = CoCoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
@@ -152,14 +153,13 @@ def main_cocoop(
     val_base, val_novel = split_data(val_set, base_classes) # Dal validation set ottengo tutti i dati che contengono base class
     test_base, test_novel = split_data(test_set, base_classes) # Dal test set ottengo divise tutti i dati che riguardano le base e le novel class
 
-    train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=True, num_workers=6)
+    base_class_train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=True, num_workers=6)
     base_class_val_loader = torch.utils.data.DataLoader(val_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
-    novel_class_val_loader = torch.utils.data.DataLoader(val_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
     base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
     novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
 
     #show_examples(base_class_val_loader, 10, "Pre-augmented images")
-    #show_examples(train_loader, 10, "Post-augmente images")
+    #show_examples(base_class_train_loader, 10, "Post-augmente images")
 
     # Congeliamo tutte le parti della rete che non riguardano il PromptLearner
     print("Turning off gradients in both the image and the text encoder")
@@ -184,7 +184,7 @@ def main_cocoop(
         # Computes evaluation results before training
         print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
-        base_train_loss, base_train_accuracy, _ = test_step(net, train_loader, cost_function, base_classes, device)
+        base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
         base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
         base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
@@ -197,7 +197,7 @@ def main_cocoop(
         print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
         print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
-        best_accuracy = 0.00
+        best_base_val = 0.00
 
         # For each epoch, train the network and then compute evaluation results
         for e in range(epochs): # 0...199
@@ -206,18 +206,15 @@ def main_cocoop(
                 for param_group in optimizer.param_groups:
                     param_group["lr"] = learning_rate
 
-            base_train_loss, base_train_accuracy = training_step(net, train_loader, optimizer, cost_function, base_classes, device)
+            base_train_loss, base_train_accuracy = training_step(net, base_class_train_loader, optimizer, cost_function, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
             if e % eval_interval == 0:
                 base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-                novel_val_loss, novel_val_accuracy, _ = test_step(net, novel_class_val_loader, cost_function, novel_classes, device)
-                f1_accuracy = harmonic_mean(base_val_accuracy, novel_val_accuracy)
                 log_values(writer, e, base_val_loss, base_val_accuracy, "validation_base")
-                log_values(writer, e, novel_val_loss, novel_val_accuracy, "validation_novel")
 
-                if f1_accuracy > best_accuracy:
-                    best_accuracy = f1_accuracy
+                if base_val_accuracy > best_base_val:
+                    best_base_val = base_val_accuracy
                     torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best.pth')
                     tmp_patience = patience
                 else:
@@ -236,7 +233,7 @@ def main_cocoop(
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
 
-    base_train_loss, base_train_accuracy, _ = test_step(net, train_loader, cost_function, base_classes, device)
+    base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
     base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
     base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
