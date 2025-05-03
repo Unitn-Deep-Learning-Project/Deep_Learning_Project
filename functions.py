@@ -215,7 +215,7 @@ def main_cocoop(
 
                 if base_val_accuracy > best_base_val:
                     best_base_val = base_val_accuracy
-                    torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best.pth')
+                    torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best_' + run_name + '.pth')
                     tmp_patience = patience
                 else:
                     tmp_patience = tmp_patience - 1
@@ -228,7 +228,7 @@ def main_cocoop(
                 scheduler.step()
 
     # Carica il migliore modello
-    net.prompt_learner.load_state_dict(torch.load('prompt_learner_best.pth', map_location=torch.device(device)))
+    net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
 
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
