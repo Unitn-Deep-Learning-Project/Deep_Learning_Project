@@ -27,7 +27,6 @@ class TextEncoder(nn.Module):
         x = self.ln_final(x)
         # Take features from the eot embedding (eot_token is the highest number in each sequence)
         x = x[torch.arange(x.shape[0]), tokenized_prompts.argmax(dim=-1)] @ self.text_projection # [num_classes, embeddings]
-
         return x
         
 # [SOS] + [context] + [class name] + [EOS] è la struttura del prompt, dove [SOS] è il token d'inizio della sequenza, mentre [EOS] è il token di fine della sequenza. [class name] decidiamo un po' noi dove metterlo.
