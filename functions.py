@@ -18,7 +18,8 @@ from utils_visualizations import *
 
 def get_optimizer(model, lr, wd, momentum):
     optimizer = torch.optim.SGD([
-        {"params": model.parameters()}
+        {"params": model.prompt_learner.parameters(), "lr": lr, "name": "prompt"},
+        {"params": model.feature_selector.parameters(), "lr": lr * 10, "name": "selector"},
     ], lr=lr, weight_decay=wd, momentum=momentum)
     return optimizer
 
@@ -46,7 +47,7 @@ def training_step(net, data_loader, optimizer, cost_function, class_index, devic
         selected_outputs = outputs[:, class_index]
 
         # Loss computation
-        loss = cost_function(selected_outputs, targets)
+        loss = cost_function(selected_outputs, targets) + net.feature_selector.regularization_loss()
 
         # Backward pass
         loss.backward()
@@ -97,7 +98,7 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
             selected_outputs = outputs[:, class_index]
 
             # Loss computation
-            loss = cost_function(selected_outputs, targets)
+            loss = cost_function(selected_outputs, targets) + net.feature_selector.regularization_loss()
 
             # Fetch prediction and loss value
             samples += inputs.shape[0]
@@ -124,6 +125,7 @@ def main_cocoop(
     momentum=0.9,
     epochs=200,
     patience=3,
+    lambda_feature_selector=1e-4,
     run_name="exp1",
     n_ctx=16,
     ctx_init="",
@@ -136,7 +138,7 @@ def main_cocoop(
         torch.cuda.reset_peak_memory_stats()
 
     # Instantiate the network and move it to the chosen device (GPU)
-    net = CoCoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
+    net = CoCoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, lambda_feature_selector).to(device)
 
     # Create a logger for the experiment
     writer = SummaryWriter(log_dir=f"runs/{run_name}")
@@ -158,13 +160,13 @@ def main_cocoop(
     base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
     novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
 
-    #show_examples(base_class_val_loader, 10, "Pre-augmented images")
-    #show_examples(base_class_train_loader, 10, "Post-augmente images")
+    # show_examples(base_class_val_loader, 10, "Pre-augmented images")
+    # show_examples(base_class_train_loader, 10, "Post-augmente images")
 
     # Congeliamo tutte le parti della rete che non riguardano il PromptLearner
     print("Turning off gradients in both the image and the text encoder")
     for name, param in net.named_parameters():
-        if "prompt_learner" not in name:
+        if "prompt_learner" not in name and "feature_selector" not in name:
             param.requires_grad_(False)
 
     print(f"Total parameters: {sum(p.numel() for p in net.parameters()):,}")
@@ -204,17 +206,22 @@ def main_cocoop(
             print("Epoch: ", e)
             if e == warmup_epochs: # All'epoca 1 (sarebbe la seconda) re-imposto il learning rate al vero learning rate
                 for param_group in optimizer.param_groups:
-                    param_group["lr"] = learning_rate
+                    if param_group.get("name") == "prompt":
+                        param_group["lr"] = learning_rate
+                    elif param_group.get("name") == "selector":
+                        param_group["lr"] = learning_rate
+
 
             base_train_loss, base_train_accuracy = training_step(net, base_class_train_loader, optimizer, cost_function, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
-            if e % eval_interval == 0:
+            if (e + 1) % eval_interval == 0:
                 base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
                 log_values(writer, e, base_val_loss, base_val_accuracy, "validation_base")
 
                 if base_val_accuracy > best_base_val:
                     best_base_val = base_val_accuracy
+                    torch.save(net.feature_selector.state_dict(), 'feature_selector_best_' + run_name + '.pth')
                     torch.save(net.prompt_learner.state_dict(), 'prompt_learner_best_' + run_name + '.pth')
                     tmp_patience = patience
                 else:
@@ -229,6 +236,7 @@ def main_cocoop(
 
     # Carica il migliore modello
     net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
+    net.feature_selector.load_state_dict(torch.load('feature_selector_best_' + run_name + '.pth', map_location=torch.device(device)))
 
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")

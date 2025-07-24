@@ -13,6 +13,25 @@ import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from tqdm import tqdm
 
+class FeatureSelector(nn.Module):
+    def __init__(self, dim=512, l1_lambda=1e-4): # 512 è la dimensione del joint embedding space
+        super().__init__()
+        self.weights = nn.Parameter(torch.ones(dim)) # [512], all'inizio sono tutti inizializzati a 1
+        self.l1_lambda = l1_lambda
+
+    def forward(self, image_feat, text_feat):
+        w = self.weights
+        w = torch.nn.functional.softplus(w)
+        # print(w)
+
+        # Applichiamo il peso alle feature di immagine e testo
+        image_feat = image_feat * w  # [512]
+        text_feat = text_feat * w.unsqueeze(0)  # [num_classes, 512]
+        return image_feat, text_feat
+
+    def regularization_loss(self):
+        return self.l1_lambda * torch.norm(self.weights, p=1)
+
 class TextEncoder(nn.Module):
     def __init__(self, clip_model):
         super().__init__()
@@ -125,7 +144,7 @@ class PromptLearner(nn.Module):
         return prompts
 
 class CoCoOpClip(nn.Module):
-    def __init__(self, classnames, n_ctx, ctx_init, prec="fp32"):
+    def __init__(self, classnames, n_ctx, ctx_init, lambda_feature_selector=1e-4, prec="fp32"):
         super().__init__()
         # available models = ['RN50', 'RN101', 'RN50x4', 'RN50x16', 'RN50x64', 'ViT-B/32', 'ViT-B/16', 'ViT-L/14', 'ViT-L/14@336px']
         clip_model, preprocess = clip.load("ViT-B/16")
@@ -141,26 +160,30 @@ class CoCoOpClip(nn.Module):
         self.logit_scale = clip_model.logit_scale
         self.preprocess = preprocess
         self.dtype = clip_model.dtype  # Per supporto a FP16
+        self.feature_selector = FeatureSelector(512, lambda_feature_selector)
 
     def forward(self, image):
         tokenized_prompts = self.tokenized_prompts
         logit_scale = self.logit_scale.exp()
 
-        # Converto le immagini al tipo di dato corretto
-        image_features = self.image_encoder(image.to(self.dtype))  # Casting al dtype corretto (es. fp16)
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        # Estrai le image features dal vision encoder
+        image_features = self.image_encoder(image.to(self.dtype))
 
-        # Chiamo il prompt_learner, passando l'immagine
-        prompts = self.prompt_learner(image_features)  # Prompt condizionati su ciascuna immagine
+        # Ottieni i prompt condizionati
+        prompts = self.prompt_learner(image_features)
 
         logits = []
         for pts_i, imf_i in zip(prompts, image_features):
-            # Genero le caratteristiche del testo
             text_features = self.text_encoder(pts_i, tokenized_prompts)
+
+            imf_i, text_features = self.feature_selector(imf_i, text_features)
+
+            imf_i = imf_i / imf_i.norm()
             text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-            # Calcolo il prodotto scalare tra immagine e testo
+
             l_i = logit_scale * imf_i @ text_features.t()
             logits.append(l_i)
-        logits = torch.stack(logits)
 
+        logits = torch.stack(logits)
         return logits
+
