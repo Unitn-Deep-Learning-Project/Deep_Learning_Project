@@ -2,6 +2,8 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import confusion_matrix
 import seaborn as sns
 import numpy as np
+import torch
+from utils_load_data import CLASS_NAMES
 
 def show_examples(dataloader, num_examples=10, title="Example Images"):
     # Salva le classi uniche che abbiamo già trovato
@@ -49,8 +51,56 @@ def show_examples(dataloader, num_examples=10, title="Example Images"):
     plt.tight_layout()
     plt.subplots_adjust(top=0.85)  # Regola per evitare sovrapposizioni con il titolo
     plt.show()
+
+def show_example(dataset, first_class_name, second_class_name):
+    # La lista dei nomi delle classi è in dataset.classes
+    class_names = CLASS_NAMES
+
+    try:
+        first_class_idx = class_names.index(first_class_name)
+        second_class_idx = class_names.index(second_class_name)
+    except ValueError:
+        print("Errore: nome classe non trovato in class_names.")
+        return
+
+    first_img = None
+    second_img = None
+
+    for img, label in dataset:
+        # label in OxfordFlowers102 parte da 0, mentre in alcuni casi parte da 1, controlla
+        # Qui assumiamo label parte da 0
+        if label == first_class_idx and first_img is None:
+            first_img = img
+        if label == second_class_idx and second_img is None:
+            second_img = img
+        if first_img is not None and second_img is not None:
+            break
+
+    if first_img is None or second_img is None:
+        print("Errore: non sono state trovate immagini per una o entrambe le classi.")
+        return
+
+    # Se è un tensore, convertilo a numpy per matplotlib, e gestisci i canali
+    if torch.is_tensor(first_img):
+        first_img = first_img.permute(1, 2, 0).numpy()
+    if torch.is_tensor(second_img):
+        second_img = second_img.permute(1, 2, 0).numpy()
+
+    plt.figure(figsize=(8, 4))
+    plt.subplot(1, 2, 1)
+    plt.imshow(first_img)
+    plt.title(first_class_name)
+    plt.axis('off')
+
+    plt.subplot(1, 2, 2)
+    plt.imshow(second_img)
+    plt.title(second_class_name)
+    plt.axis('off')
+
+    plt.show()
+
     
-    
+
 def plot_confusion_matrix(all_labels, all_preds, class_names, title):
     all_preds = np.array(all_preds)
     all_labels = np.array(all_labels)

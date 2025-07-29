@@ -11,6 +11,7 @@ import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from tqdm import tqdm
+import pickle
 from utils_load_data import *
 from model import *
 from utils_visualizations import *
@@ -25,6 +26,11 @@ def get_optimizer(model, lr, wd, momentum):
 def get_cost_function():
     cost_function = torch.nn.CrossEntropyLoss()
     return cost_function
+
+def soft_cross_entropy(pred, soft_targets):
+    log_probs = F.log_softmax(pred, dim=1)
+    loss = -(soft_targets * log_probs).sum(dim=1).mean()
+    return loss
     
 def training_step(net, data_loader, optimizer, cost_function, class_index, device="cuda"):
     samples = 0.0
@@ -44,9 +50,9 @@ def training_step(net, data_loader, optimizer, cost_function, class_index, devic
         # Forward pass
         outputs = net(inputs)
         selected_outputs = outputs[:, class_index]
-
+        
         # Loss computation
-        loss = cost_function(selected_outputs, targets)
+        loss = soft_cross_entropy(selected_outputs, targets)
 
         # Backward pass
         loss.backward()
@@ -63,8 +69,8 @@ def training_step(net, data_loader, optimizer, cost_function, class_index, devic
         _, predicted = selected_outputs.max(dim=1) # max() returns (maximum_value, index_of_maximum_value)
 
         # Compute training accuracy
-        cumulative_accuracy += predicted.eq(targets).sum().item()
-
+        cumulative_accuracy += predicted.eq(targets.argmax(dim=1)).sum().item()
+        
         pbar.set_postfix(train_loss=loss.item(), train_acc=cumulative_accuracy / samples * 100)
         pbar.update(1)
 
@@ -153,7 +159,7 @@ def main_cocoop(
     val_base, val_novel = split_data(val_set, base_classes) # Dal validation set ottengo tutti i dati che contengono base class
     test_base, test_novel = split_data(test_set, base_classes) # Dal test set ottengo divise tutti i dati che riguardano le base e le novel class
 
-    base_class_train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=True, num_workers=6)
+    base_class_train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=True, num_workers=6, collate_fn=mixup_collate)
     base_class_val_loader = torch.utils.data.DataLoader(val_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
     base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
     novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
@@ -184,18 +190,18 @@ def main_cocoop(
         # Computes evaluation results before training
         print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
-        base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-        base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-        base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+        # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+        # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+        # base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
         # Log to TensorBoard
-        log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
-        log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
-        log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
-
-        print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-        print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-        print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+        # log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
+        # log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
+        # log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
+        #
+        # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+        # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+        # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
         best_base_val = 0.00
 
@@ -233,15 +239,15 @@ def main_cocoop(
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
 
-    base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+    # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+    # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
     base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
-    log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
-    log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
-    log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
-    print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
+    # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
+    # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
+    # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
     print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
 
@@ -254,8 +260,35 @@ def main_cocoop(
     print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
     print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
-    #plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
-    #plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+    # with open('inference_cache.pkl', 'rb') as f:
+    #     data = pickle.load(f)
+    # 
+    # base_labels = data['base_labels']
+    # novel_labels = data['novel_labels']
+    # base_preds = data['base_preds']
+    # novel_preds = data['novel_preds']
+
+    # plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
+    # plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+    # show_example(train_set, "mallow", "tree mallow")
+    # show_example(train_set, "watercress", "canna lily")
+    # show_example(train_set, "desert-rose", "bougainvillea")
+    # show_example(train_set, "cyclamen", "anthurium")
+    # show_example(train_set, "pelargonium", "geranium")
+    # show_example(train_set, "watercress", "geranium")
+    # show_example(train_set, "hibiscus", "watercress")
+    # show_example(train_set, "thorn apple", "morning glory")
+
+    data = {
+        'base_labels': base_labels,
+        'novel_labels': novel_labels,
+        'base_preds': base_preds,
+        'novel_preds': novel_preds
+    }
+
+    with open('inference_cache.pkl', 'wb') as f:
+        pickle.dump(data, f)
+
 
     writer.close() # Closes the logger
 
