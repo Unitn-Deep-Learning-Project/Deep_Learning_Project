@@ -233,16 +233,16 @@ def main_cocoop(
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
 
-    base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+    # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+    # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
     base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
-    log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
-    log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
-    log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
-    print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-    print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+    # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
+    # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
+    # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
+    # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
 
     print("Then we test on the novel classes:")
