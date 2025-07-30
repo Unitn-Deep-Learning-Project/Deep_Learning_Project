@@ -32,7 +32,7 @@ def soft_cross_entropy(pred, soft_targets):
     loss = -(soft_targets * log_probs).sum(dim=1).mean()
     return loss
     
-def training_step(net, data_loader, optimizer, cost_function, class_index, device="cuda"):
+def training_step(net, data_loader, optimizer, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
@@ -131,6 +131,7 @@ def main_cocoop(
     epochs=200,
     patience=3,
     run_name="exp1",
+    n_prm=4,
     n_ctx=16,
     ctx_init="",
     train_model=True
@@ -142,7 +143,7 @@ def main_cocoop(
         torch.cuda.reset_peak_memory_stats()
 
     # Instantiate the network and move it to the chosen device (GPU)
-    net = CoCoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
+    net = CoCoOpClip(classnames=CLASS_NAMES, n_prm=n_prm, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
 
     # Create a logger for the experiment
     writer = SummaryWriter(log_dir=f"runs/{run_name}")
@@ -212,7 +213,7 @@ def main_cocoop(
                 for param_group in optimizer.param_groups:
                     param_group["lr"] = learning_rate
 
-            base_train_loss, base_train_accuracy = training_step(net, base_class_train_loader, optimizer, cost_function, base_classes, device)
+            base_train_loss, base_train_accuracy = training_step(net, base_class_train_loader, optimizer, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
             if e % eval_interval == 0:
