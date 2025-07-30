@@ -17,15 +17,15 @@ from utils_visualizations import *
 
 
 def get_optimizer(model, lr, wd, momentum):
-    optimizer = torch.optim.SGD([
+    optimizer = torch.optim.AdamW([
         {"params": model.parameters()}
-    ], lr=lr, weight_decay=wd, momentum=momentum)
+    ], lr=lr, weight_decay=wd)
     return optimizer
 
 def get_cost_function():
     cost_function = torch.nn.CrossEntropyLoss()
     return cost_function
-    
+
 def training_step(net, data_loader, optimizer, cost_function, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
@@ -184,18 +184,18 @@ def main_cocoop(
         # Computes evaluation results before training
         print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
-        base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-        base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-        base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+        # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+        # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+        # base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
         # Log to TensorBoard
-        log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
-        log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
-        log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
-
-        print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-        print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-        print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+        # log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
+        # log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
+        # log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
+        # 
+        # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+        # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+        # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
         best_base_val = 0.00
 

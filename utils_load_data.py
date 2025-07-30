@@ -82,3 +82,4 @@ def split_data(dataset, base_classes):
     base_dataset = torch.utils.data.Subset(dataset, base_categories_samples)
     novel_dataset = torch.utils.data.Subset(dataset, novel_categories_samples)
     return base_dataset, novel_dataset
+
