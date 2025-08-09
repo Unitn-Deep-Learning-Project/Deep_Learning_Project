@@ -23,13 +23,19 @@ class TextEncoder(nn.Module):
         self.text_projection = clip_model.text_projection # Matrice che serve a mappare gli embedding restituiti dall'encoder in uno spazio di dimensione confrontabile a quello delle immagini
 
     def forward(self, prompts, tokenized_prompts):
+        if self.training:
+            prompts = prompts[:, :52, :, :]
+            tokenized_prompts = tokenized_prompts[:, :52, :]
+        # else:
+        #     prompts = prompts[:, 52:, :, :]
+        #     tokenized_prompts = tokenized_prompts[:, 52:, :]
         # prompts: [n_prm, n_cls, seq_len, embed_dim]
         n_prm, n_cls, seq_len, embed_dim = prompts.shape
         batch_size = n_prm * n_cls
 
         # Flatten per batchare: [batch_size, seq_len, embed_dim]
-        x = prompts.view(batch_size, seq_len, embed_dim)
-        tokenized_prompts = tokenized_prompts.view(batch_size, -1)  # [batch_size, seq_len]
+        x = prompts.reshape(batch_size, seq_len, embed_dim)
+        tokenized_prompts = tokenized_prompts.reshape(batch_size, -1)  # [batch_size, seq_len]
 
         # Positional embedding
         x = x + self.positional_embedding  # [batch_size, seq_len, embed_dim]
@@ -60,7 +66,8 @@ class PromptLearner(nn.Module):
     def __init__(self, clip_model, classnames, n_prm, n_ctx, ctx_init, prec="fp16"):
         super().__init__()
         n_cls = len(classnames)  # Ottengo il numero di classi
-        ctx_dim = clip_model.ln_final.weight.shape[0]  # Dimensione dell’embedding dei token testuali
+        self.ctx_dim = clip_model.ln_final.weight.shape[0]  # Dimensione dell’embedding dei token testuali
+        self.n_prm = n_prm
         vis_dim = clip_model.visual.output_dim  # Output del visual encoder (necessario per meta_net)
         _tokenizer = _Tokenizer()
 
@@ -92,7 +99,7 @@ class PromptLearner(nn.Module):
         self.meta_net = nn.Sequential(OrderedDict([
             ("linear1", nn.Linear(vis_dim, vis_dim // 16)),
             ("relu", nn.ReLU(inplace=True)),
-            ("linear2", nn.Linear(vis_dim // 16, ctx_dim)),
+            ("linear2", nn.Linear(vis_dim // 16, self.ctx_dim * self.n_prm)),
         ]))
 
         if prec == "fp16":
@@ -138,9 +145,9 @@ class PromptLearner(nn.Module):
         ctx = ctx.unsqueeze(0)      # [1, n_prm, n_ctx, ctx_dim]
 
         # Adattiamo il contesto in base alla feature dell'immagine
-        bias = self.meta_net(im_features)  # [batch_size, ctx_dim]
-        bias = bias.unsqueeze(1) # [batch_size, 1, ctx_dim]
-        bias = bias.unsqueeze(1) # [batch_size, 1, 1, ctx_dim]
+        bias = self.meta_net(im_features)  # [batch_size, ctx_dim * n_prm]
+        bias = bias.view(-1, self.n_prm, self.ctx_dim) # [batch_size, n_prm, ctx_dim]
+        bias = bias.unsqueeze(2) # [batch_size, n_prm, 1, ctx_dim]
 
         ctx_shifted = ctx + bias # [batch_size, n_prm, n_ctx, ctx_dim]
 
@@ -186,10 +193,10 @@ class CoCoOpClip(nn.Module):
         for pts_i, imf_i in zip(prompts, image_features):
             # Genero le caratteristiche del testo
             text_features = self.text_encoder(pts_i, tokenized_prompts)
-            mean_text_features = text_features.mean(dim=0)
-            norm_mean_text_features = mean_text_features / mean_text_features.norm(dim=-1, keepdim=True)
+            text_features = text_features.mean(dim=0)
+            text_features = text_features / text_features.norm(dim=-1, keepdim=True)
             # Calcolo il prodotto scalare tra immagine e testo
-            l_i = logit_scale * imf_i @ norm_mean_text_features.t()
+            l_i = logit_scale * imf_i @ text_features.t()
             logits.append(l_i)
         logits = torch.stack(logits)
 

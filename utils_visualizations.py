@@ -3,9 +3,10 @@ from sklearn.metrics import confusion_matrix
 import seaborn as sns
 import numpy as np
 import torch
+import csv
 from utils_load_data import CLASS_NAMES
 
-def show_examples(dataloader, num_examples=10, title="Example Images"):
+def show_examples(isTrainSet, dataloader, num_examples=10, title="Example Images"):
     # Salva le classi uniche che abbiamo già trovato
     unique_classes = set()
     images_to_show = []
@@ -15,7 +16,11 @@ def show_examples(dataloader, num_examples=10, title="Example Images"):
     for images, labels in dataloader:
         # Aggiungi solo immagini di classi che non abbiamo già mostrato
         for i in range(len(images)):
-            label = labels[i].item()
+            label = None
+            if isTrainSet == True:
+                label = torch.argmax(labels[i]).item()
+            else:
+                label = labels[i].item()
             if label not in unique_classes:
                 unique_classes.add(label)
                 images_to_show.append(images[i])
@@ -115,3 +120,13 @@ def plot_confusion_matrix(all_labels, all_preds, class_names, title):
     plt.ylabel('True')
     plt.title('Confusion Matrix: ' + title)
     plt.show()
+
+def log_losses_acc_training(iter, loss_cls_val, loss_div_val, loss, acc, filename='loss_log.csv'):
+    with open(filename, 'a', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow([iter, loss_cls_val, loss_div_val, loss, acc])
+
+def log_losses_acc_testing(iter, loss, acc, filename='loss_log.csv'):
+    with open(filename, 'a', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow([iter, loss, acc])
