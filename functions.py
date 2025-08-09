@@ -70,7 +70,7 @@ def training_step(net, data_loader, optimizer, cost_function, class_index, devic
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100
 
-def test_step(net, data_loader, cost_function, class_index, device="cuda"):
+def test_step(net, data_loader, cost_function, class_index, name, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
@@ -90,10 +90,12 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
         for batch_idx, (inputs, targets) in enumerate(data_loader):
             # Load data into GPU
             inputs = inputs.to(device)
-            targets = torch.tensor([contig_cat2idx[t.item()] for t in targets], dtype=torch.long).to(device)
 
             # Forward pass
-            outputs = net(inputs)
+            outputs = net(inputs, targets, name)
+
+            targets = torch.tensor([contig_cat2idx[t.item()] for t in targets], dtype=torch.long).to(device)
+
             selected_outputs = outputs[:, class_index]
 
             # Loss computation
@@ -173,6 +175,11 @@ def main_cocoop(
     # Define the cost function
     cost_function = get_cost_function()
 
+    # stats = compute_bias_stats_per_class_scalar("bias_target_base.pt")
+    # plot_tsne_tokens_per_class("bias_target_base.pt")
+    # plot_stats_seaborn(stats, metric="mean")
+    # plot_stats_seaborn(stats, metric="var")
+
     if train_model == True:
         # Instantiate the optimizer
         warmup_lr = 1e-5
@@ -235,7 +242,7 @@ def main_cocoop(
 
     # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
     # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, "base", device)
 
     # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
     # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
@@ -247,7 +254,7 @@ def main_cocoop(
 
     print("Then we test on the novel classes:")
 
-    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
+    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step(net, novel_class_test_loader, cost_function, novel_classes, "novel", device)
     print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
 
     print(f"Base classes accuracy: {base_test_accuracy:.2f}%")

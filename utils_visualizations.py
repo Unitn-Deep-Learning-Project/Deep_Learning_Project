@@ -2,6 +2,10 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import confusion_matrix
 import seaborn as sns
 import numpy as np
+import torch
+from sklearn.manifold import TSNE
+import seaborn as sns
+import pandas as pd
 
 def show_examples(dataloader, num_examples=10, title="Example Images"):
     # Salva le classi uniche che abbiamo già trovato
@@ -64,4 +68,74 @@ def plot_confusion_matrix(all_labels, all_preds, class_names, title):
     plt.xlabel('Predicted')
     plt.ylabel('True')
     plt.title('Confusion Matrix: ' + title)
+    plt.show()
+
+def compute_bias_stats_per_class_scalar(file_path):
+    # Carica i dati
+    data = torch.load(file_path)
+    bias_all = data["bias"]      # shape: [N, ctx_dim]
+    target_all = data["target"]  # shape: [N]
+
+    stats = {}
+
+    # Cicla sulle classi presenti nei dati
+    for cls in torch.unique(target_all):
+        mask = (target_all == cls)
+        bias_cls = bias_all[mask]  # [num_samples_cls, ctx_dim]
+
+        # Calcola media e varianza come scalari
+        mean_scalar = bias_cls.mean(dim=0).mean().item()
+        var_scalar = bias_cls.var(dim=0).mean().item()
+
+        stats[int(cls.item())] = {
+            "mean": mean_scalar,
+            "var": var_scalar
+        }
+
+    return stats
+
+def plot_stats_seaborn(stats, metric="mean"):
+    # Trasforma il dict in DataFrame
+    df = pd.DataFrame([
+        {"class": cls, metric: vals[metric]}
+        for cls, vals in stats.items()
+    ])
+
+    plt.figure(figsize=(15, 6))
+    sns.barplot(x="class", y=metric, data=df, palette="viridis")
+    plt.xlabel("Classe")
+    plt.ylabel(metric.capitalize())
+    plt.title(f"{metric.capitalize()} per Classe")
+    plt.xticks(rotation=90)
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_tsne_tokens_per_class(file_path, perplexity=30, random_state=42):
+    import torch
+    import matplotlib.pyplot as plt
+    from sklearn.manifold import TSNE
+    import numpy as np
+
+    data = torch.load(file_path)
+    bias_all = data["bias"]
+    target_all = data["target"]
+
+    if hasattr(bias_all, 'cpu'):
+        bias_all = bias_all.cpu().numpy()
+    if hasattr(target_all, 'cpu'):
+        target_all = target_all.cpu().numpy()
+
+    tsne = TSNE(n_components=2, perplexity=perplexity, random_state=random_state)
+    tokens_2d = tsne.fit_transform(bias_all)
+
+    num_classes = len(np.unique(target_all))
+    cmap = plt.get_cmap('hsv', num_classes)
+
+    plt.figure(figsize=(8,6))
+    scatter = plt.scatter(tokens_2d[:,0], tokens_2d[:,1], c=target_all, cmap=cmap, alpha=0.7)
+    plt.colorbar(scatter, label='Classe')
+    plt.title('t-SNE: mappa dei token prodotti dalla meta-network')
+    plt.xlabel('Dimensione 1')
+    plt.ylabel('Dimensione 2')
     plt.show()

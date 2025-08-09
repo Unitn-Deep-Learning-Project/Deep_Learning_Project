@@ -19,6 +19,6 @@ if __name__ == "__main__":
     # main_cocoop(1, 8, 4, 0.002, 0.0125, 0.9, 10, 3, "exp_2", 6, "a detailed colored flower of type", True) # Nel paper consigliavano di usare context vector più corti (4) e inizializzare il contesto con qualcosa di significativo rispetto al task.
     # main_cocoop(1, 8, 4, 0.002, 0.0125, 0.9, 10, 3, "exp_3", 4, "a photo of a", True) 
     # main_cocoop(3, 8, 4, 0.002, 0.0125, 0.9, 30, 3, "exp_4", 4, "a photo of a", True) 
-    main_cocoop(2, 8, 4, 1e-3, 1e-4, 0.9, 10, 2, "exp_5", 6, "a detailed colored flower of type", True) # Nel paper consigliavano di usare context vector più corti (4) e inizializzare il contesto con qualcosa di significativo rispetto al task. Per questo esperimento ho salvato il modello
+    main_cocoop(2, 8, 4, 1e-3, 1e-4, 0.9, 10, 2, "exp_5", 6, "a detailed colored flower of type", False) # Nel paper consigliavano di usare context vector più corti (4) e inizializzare il contesto con qualcosa di significativo rispetto al task. Per questo esperimento ho salvato il modello
 
 
