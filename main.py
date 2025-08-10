@@ -15,7 +15,7 @@ from tqdm import tqdm
 from functions import *
 
 if __name__ == "__main__":
-    main_cocoop(3, 8, 4, 0.002, 0.0125, 0.9, 30, 3, 1e-6, "exp_1", 6, "a detailed colored flower of type", True)
+    main_cocoop(3, 8, 4, 0.002, 0.0125, 0.9, 30, 3, 2e-3, "exp_1", 6, "a detailed colored flower of type", True)
     #main_cocoop(3, 8, 4, 0.002, 0.0125, 0.9, 30, 3, 1e-5, "exp_2", 6, "a detailed colored flower of type", True)
     #main_cocoop(3, 8, 4, 0.002, 0.0125, 0.9, 30, 3, 1e-4, "exp_3", 6, "a detailed colored flower of type", True)
     #main_cocoop(3, 8, 4, 0.002, 0.0125, 0.9, 30, 3, 5e-4, "exp_4", 6, "a detailed colored flower of type", True)
