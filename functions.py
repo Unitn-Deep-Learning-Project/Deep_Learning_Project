@@ -6,6 +6,8 @@ import torch.nn as nn
 from torch.utils.tensorboard import SummaryWriter
 import torchvision
 from PIL import Image
+import csv
+
 from skimage import io
 import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
@@ -26,13 +28,18 @@ def get_cost_function():
     cost_function = torch.nn.CrossEntropyLoss()
     return cost_function
     
-def training_step(net, data_loader, optimizer, cost_function, class_index, device="cuda"):
+def training_step(e, net, data_loader, optimizer, cost_function, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
 
     # Set the network to training mode
     net.train()
+
+    filename = 'training_loss_acc_log_' + str(e) + '.csv'
+    with open(filename, 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['iteration', 'loss', 'acc'])
 
     # Iterate over the training set
     pbar = tqdm(data_loader, desc="Training", position=0, leave=True, total=len(data_loader))
@@ -64,19 +71,26 @@ def training_step(net, data_loader, optimizer, cost_function, class_index, devic
 
         # Compute training accuracy
         cumulative_accuracy += predicted.eq(targets).sum().item()
+        acc = cumulative_accuracy / samples * 100
+        log_losses_acc(batch_idx, loss.item(), acc,filename)
 
-        pbar.set_postfix(train_loss=loss.item(), train_acc=cumulative_accuracy / samples * 100)
+        pbar.set_postfix(train_loss=loss.item(), train_acc=acc)
         pbar.update(1)
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100
 
-def test_step(net, data_loader, cost_function, class_index, device="cuda"):
+def test_step(testing_name, net, data_loader, cost_function, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
 
     all_preds = []  # Lista per raccogliere le previsioni
     all_labels = []  # Lista per raccogliere le etichette reali
+
+    filename = 'testing_' + testing_name + '_loss_acc_log_.csv'
+    with open(filename, 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['iteration', 'loss', 'acc'])
 
     # Set the network to evaluation mode
     net.eval()
@@ -107,11 +121,14 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
 
             # Compute accuracy
             cumulative_accuracy += predicted.eq(targets).sum().item()
+            acc = cumulative_accuracy / samples * 100
+
+            log_losses_acc(batch_idx, loss.item(), acc, filename)
 
             all_preds.extend(predicted.cpu().numpy())
             all_labels.extend(targets.cpu().numpy())
 
-            pbar.set_postfix(test_acc=cumulative_accuracy / samples * 100)
+            pbar.set_postfix(test_acc=acc)
             pbar.update(1)
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100, (all_preds, all_labels)
@@ -136,7 +153,6 @@ def main_eco(
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
 
     # Instantiate the network and move it to the chosen device (GPU)
     net = CoOpClip(classnames=CLASS_NAMES, n_prm=n_prm, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position,csc=csc).to(device)
@@ -185,20 +201,20 @@ def main_eco(
         tmp_patience = patience
 
         # Computes evaluation results before training
-        print("Before training, we evaluate the model on training, validation and test set for the base classes:")
+        # print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
-        base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-        base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-        base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+        # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+        # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+        # base_test_loss, base_test_accuracy, _ = test_step(net, base_class_test_loader, cost_function, base_classes, device)
 
         # Log to TensorBoard
-        log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
-        log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
-        log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
-
-        print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-        print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-        print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+        # log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
+        # log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
+        # log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
+        #
+        # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+        # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+        # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
         best_base_val = 0.00
 
@@ -209,11 +225,11 @@ def main_eco(
                 for param_group in optimizer.param_groups:
                     param_group["lr"] = learning_rate
 
-            base_train_loss, base_train_accuracy = training_step(net, base_class_train_loader, optimizer, cost_function, base_classes, device)
+            base_train_loss, base_train_accuracy = training_step(e, net, base_class_train_loader, optimizer, cost_function, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
             if e % eval_interval == 0:
-                base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+                base_val_loss, base_val_accuracy, _ = test_step('baseVal' + str(e), net, base_class_val_loader, cost_function, base_classes, device)
                 log_values(writer, e, base_val_loss, base_val_accuracy, "validation_base")
 
                 if base_val_accuracy > best_base_val:
@@ -236,29 +252,47 @@ def main_eco(
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
 
-    base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+    # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+    base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
+    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
 
-    log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
-    log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
-    log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
-    print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
+    # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
+    # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
+    # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
     print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
     print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
 
     print("Then we test on the novel classes:")
 
-    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
+    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
     print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
 
     print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
     print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
     print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
-    #plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
-    #plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+    # with open('inference_cache.pkl', 'rb') as f:
+    #     data = pickle.load(f)
+    #
+    # base_labels = data['base_labels']
+    # novel_labels = data['novel_labels']
+    # base_preds = data['base_preds']
+    # novel_preds = data['novel_preds']
+
+    # plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
+    # plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+
+    data = {
+        'base_labels': base_labels,
+        'novel_labels': novel_labels,
+        'base_preds': base_preds,
+        'novel_preds': novel_preds
+    }
+
+    with open('inference_cache.pkl', 'wb') as f:
+        pickle.dump(data, f)
 
     writer.close() # Closes the logger
 

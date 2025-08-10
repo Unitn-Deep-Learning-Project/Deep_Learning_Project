@@ -2,6 +2,7 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import confusion_matrix
 import seaborn as sns
 import numpy as np
+import csv
 
 def show_examples(dataloader, num_examples=10, title="Example Images"):
     # Salva le classi uniche che abbiamo già trovato
@@ -65,3 +66,8 @@ def plot_confusion_matrix(all_labels, all_preds, class_names, title):
     plt.ylabel('True')
     plt.title('Confusion Matrix: ' + title)
     plt.show()
+
+def log_losses_acc(iter, loss, acc, filename='loss_log.csv'):
+    with open(filename, 'a', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow([iter, loss, acc])
