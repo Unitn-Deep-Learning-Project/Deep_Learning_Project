@@ -96,11 +96,13 @@ class PromptLearner(nn.Module):
         self.ctx = nn.Parameter(ctx_vectors)  # [n_ctx, ctx_dim]
 
         # meta_net genera uno shift condizionato all’immagine
-        self.meta_net = nn.Sequential(OrderedDict([
-            ("linear1", nn.Linear(vis_dim, vis_dim // 16)),
-            ("relu", nn.ReLU(inplace=True)),
-            ("linear2", nn.Linear(vis_dim // 16, self.ctx_dim * self.n_prm)),
-        ]))
+        self.meta_net = nn.Sequential(
+            nn.Linear(vis_dim, vis_dim // 16),
+            nn.LayerNorm(vis_dim // 16),
+            nn.ReLU(inplace=True),
+            nn.Dropout(0.3),
+            nn.Linear(vis_dim // 16, self.ctx_dim * self.n_prm)
+        )
 
         if prec == "fp16":
             self.meta_net.half()
