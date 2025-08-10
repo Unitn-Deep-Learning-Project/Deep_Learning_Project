@@ -253,8 +253,8 @@ def main_cocoop(
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
 
     # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
+    base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
+    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
 
     # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
     # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
@@ -266,7 +266,7 @@ def main_cocoop(
 
     print("Then we test on the novel classes:")
 
-    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
+    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
     print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
 
     print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
