@@ -86,7 +86,7 @@ def plot_loss(train_csv, val_csv):
     sns.set(style='whitegrid', palette='muted', font_scale=1.2)
     plt.figure(figsize=(10, 5))
     sns.lineplot(data=df_loss, x='epoch', y='loss', hue='set', marker='o')
-    plt.title('Training and Validation Accuracy per Epoch')
+    plt.title('Training and Validation Loss per Epoch')
     plt.xlabel('Epoch')
     plt.ylabel('Loss')
     plt.legend(title='Set')
