@@ -86,7 +86,7 @@ def plot_loss(train_csv, val_csv):
     sns.set(style='whitegrid', palette='muted', font_scale=1.2)
     plt.figure(figsize=(10, 5))
     sns.lineplot(data=df_loss, x='epoch', y='loss', hue='set', marker='o')
-    plt.title('Training e Validation Loss per Epoca')
+    plt.title('Training and Validation Accuracy per Epoch')
     plt.xlabel('Epoch')
     plt.ylabel('Loss')
     plt.legend(title='Set')
@@ -108,7 +108,7 @@ def plot_accuracy(train_csv, val_csv):
     sns.set(style='whitegrid', palette='muted', font_scale=1.2)
     plt.figure(figsize=(10, 5))
     sns.lineplot(data=df_acc, x='epoch', y='acc', hue='set', marker='o')
-    plt.title('Training e Validation Accuracy per Epoca')
+    plt.title('Training and Validation Accuracy per Epoch')
     plt.xlabel('Epoch')
     plt.ylabel('Accuracy (%)')
     plt.legend(title='Set')
@@ -164,8 +164,6 @@ def spider_plot(classes, labels, preds, title):
 
     ax.set_title(title, fontsize=16, pad=30)
     plt.show()
-
-
 
 
 def log_losses_acc(iter, loss, acc, filename='loss_log.csv'):
