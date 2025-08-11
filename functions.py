@@ -152,7 +152,7 @@ def main_coop(
 
     # Queste due righe sono da commentare se esegui il codice senza GPU
     torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats()
+    #torch.cuda.reset_peak_memory_stats()
     
     # Instantiate the network and move it to the chosen device (GPU)
     net = CoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init, class_token_position=class_token_position,csc=csc).to(device)
@@ -260,8 +260,8 @@ def main_coop(
     # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
     # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
     # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-    # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-    # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
 
 
     print("Then we test on the novel classes:")
@@ -273,26 +273,32 @@ def main_coop(
     print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
     print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
-    # with open('inference_cache.pkl', 'rb') as f:
-    #     data = pickle.load(f)
+    plot_loss("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+    plot_accuracy("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+
+    with open('inference_cache.pkl', 'rb') as f:
+        data = pickle.load(f)
+
+    base_labels = data['base_labels']
+    novel_labels = data['novel_labels']
+    base_preds = data['base_preds']
+    novel_preds = data['novel_preds']
+
+    spider_plot(CLASS_NAMES[:51], base_labels, base_preds, "Performance Base Classes")
+    spider_plot(CLASS_NAMES[51:], novel_labels, novel_preds, "Performance Novel Classes")
+
+    plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
+    plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+
+    # data = {
+    #     'base_labels': base_labels,
+    #     'novel_labels': novel_labels,
+    #     'base_preds': base_preds,
+    #     'novel_preds': novel_preds
+    # }
     #
-    # base_labels = data['base_labels']
-    # novel_labels = data['novel_labels']
-    # base_preds = data['base_preds']
-    # novel_preds = data['novel_preds']
-
-    # plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
-    # plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
-
-    data = {
-        'base_labels': base_labels,
-        'novel_labels': novel_labels,
-        'base_preds': base_preds,
-        'novel_preds': novel_preds
-    }
-
-    with open('inference_cache.pkl', 'wb') as f:
-        pickle.dump(data, f)
+    # with open('inference_cache.pkl', 'wb') as f:
+    #     pickle.dump(data, f)
 
     writer.close() # Closes the logger
 
