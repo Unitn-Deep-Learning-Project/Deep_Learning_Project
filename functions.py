@@ -8,6 +8,8 @@ import torchvision
 from PIL import Image
 from skimage import io
 import clip
+import csv
+import pickle
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from tqdm import tqdm
@@ -32,13 +34,18 @@ def soft_cross_entropy(pred, soft_targets):
     loss = -(soft_targets * log_probs).sum(dim=1).mean()
     return loss
     
-def training_step(net, data_loader, optimizer, class_index, device="cuda"):
+def training_step(e, net, data_loader, optimizer, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
 
     # Set the network to training mode
     net.train()
+
+    filename = 'training_loss_acc_log_' + str(e) + '.csv'
+    with open(filename, 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['iteration', 'loss', 'acc'])
 
     # Iterate over the training set
     pbar = tqdm(data_loader, desc="Training", position=0, leave=True, total=len(data_loader))
@@ -70,13 +77,15 @@ def training_step(net, data_loader, optimizer, class_index, device="cuda"):
 
         # Compute training accuracy
         cumulative_accuracy += predicted.eq(targets.argmax(dim=1)).sum().item()
+        acc = cumulative_accuracy / samples * 100
+        log_losses_acc(batch_idx, loss.item(), acc, filename)
         
-        pbar.set_postfix(train_loss=loss.item(), train_acc=cumulative_accuracy / samples * 100)
+        pbar.set_postfix(train_loss=loss.item(), train_acc=acc)
         pbar.update(1)
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100
 
-def test_step(net, data_loader, cost_function, class_index, device="cuda"):
+def test_step(file_name, net, data_loader, cost_function, class_index, device="cuda"):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
@@ -86,6 +95,11 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
 
     # Set the network to evaluation mode
     net.eval()
+
+    filename = 'testing_' + testing_name + '_loss_acc_log_.csv'
+    with open(filename, 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['iteration', 'loss', 'acc'])
 
     contig_cat2idx = {cat: idx for idx, cat in enumerate(class_index)}
 
@@ -112,11 +126,13 @@ def test_step(net, data_loader, cost_function, class_index, device="cuda"):
 
             # Compute accuracy
             cumulative_accuracy += predicted.eq(targets).sum().item()
+            acc = cumulative_accuracy / samples * 100
+            log_losses_acc(batch_idx, loss.item(), acc, filename)
 
             all_preds.extend(predicted.cpu().numpy())
             all_labels.extend(targets.cpu().numpy())
 
-            pbar.set_postfix(test_acc=cumulative_accuracy / samples * 100)
+            pbar.set_postfix(test_acc=acc)
             pbar.update(1)
 
     return cumulative_loss / samples, cumulative_accuracy / samples * 100, (all_preds, all_labels)
@@ -213,11 +229,11 @@ def main_cocoop(
                 for param_group in optimizer.param_groups:
                     param_group["lr"] = learning_rate
 
-            base_train_loss, base_train_accuracy = training_step(net, base_class_train_loader, optimizer, base_classes, device)
+            base_train_loss, base_train_accuracy = training_step(e, net, base_class_train_loader, optimizer, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
             if e % eval_interval == 0:
-                base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
+                base_val_loss, base_val_accuracy, _ = test_step('baseVal' + str(e), net, base_class_val_loader, cost_function, base_classes, device)
                 log_values(writer, e, base_val_loss, base_val_accuracy, "validation_base")
 
                 if base_val_accuracy > best_base_val:
@@ -236,25 +252,25 @@ def main_cocoop(
 
     # Carica il migliore modello
     net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
-
+    
     # Compute final evaluation results
     print("After training, we evaluate the best model on training, validation and test set for the base classes:")
-
+    
     # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
-    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step(net, base_class_test_loader, cost_function, base_classes, device)
-
+    base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
+    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
+    
     # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
     # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
     # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
     # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-    # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
     print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
-
-
+    
+    
     print("Then we test on the novel classes:")
 
-    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step(net, novel_class_test_loader, cost_function, novel_classes, device)
+    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
     print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
 
     print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
