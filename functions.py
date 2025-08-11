@@ -249,50 +249,56 @@ def main_eco(
     # Carica il migliore modello
     net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
 
-    # Compute final evaluation results
-    print("After training, we evaluate the best model on training, validation and test set for the base classes:")
+    # # Compute final evaluation results
+    # print("After training, we evaluate the best model on training, validation and test set for the base classes:")
+    # 
+    # # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+    # base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
+    # base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
+    # 
+    # # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
+    # # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
+    # # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
+    # # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+    # 
+    # 
+    # print("Then we test on the novel classes:")
+    # 
+    # novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
+    # print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
+    # 
+    # print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
+    # print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
+    # print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
-    # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
-    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
+    plot_loss("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+    plot_accuracy("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
 
-    # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
-    # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
-    # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
-    # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-    print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+    with open('inference_cache.pkl', 'rb') as f:
+        data = pickle.load(f)
 
+    base_labels = data['base_labels']
+    novel_labels = data['novel_labels']
+    base_preds = data['base_preds']
+    novel_preds = data['novel_preds']
 
-    print("Then we test on the novel classes:")
+    spider_plot(CLASS_NAMES[:51], base_labels, base_preds, "Performance Base Classes")
+    spider_plot(CLASS_NAMES[51:], novel_labels, novel_preds, "Performance Novel Classes")
 
-    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
-    print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
+    plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
+    plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
 
-    print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
-    print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
-    print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
-
-    # with open('inference_cache.pkl', 'rb') as f:
-    #     data = pickle.load(f)
-    #
-    # base_labels = data['base_labels']
-    # novel_labels = data['novel_labels']
-    # base_preds = data['base_preds']
-    # novel_preds = data['novel_preds']
-
-    # plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
-    # plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
-
-    data = {
-        'base_labels': base_labels,
-        'novel_labels': novel_labels,
-        'base_preds': base_preds,
-        'novel_preds': novel_preds
-    }
-
-    with open('inference_cache.pkl', 'wb') as f:
-        pickle.dump(data, f)
+    # data = {
+    #     'base_labels': base_labels,
+    #     'novel_labels': novel_labels,
+    #     'base_preds': base_preds,
+    #     'novel_preds': novel_preds
+    # }
+    # 
+    # with open('inference_cache.pkl', 'wb') as f:
+    #     pickle.dump(data, f)
 
     writer.close() # Closes the logger
 
