@@ -67,13 +67,13 @@ def training_step(e, net, data_loader, optimizer, cost_function, class_index, de
         # Fetch prediction and loss value
         samples += inputs.shape[0]
         cumulative_loss += loss.item()
-        acc = cumulative_accuracy / samples * 100
-        log_losses_acc(batch_idx, loss.item(), acc, filename)
 
         _, predicted = selected_outputs.max(dim=1) # max() returns (maximum_value, index_of_maximum_value)
 
         # Compute training accuracy
         cumulative_accuracy += predicted.eq(targets).sum().item()
+        acc = cumulative_accuracy / samples * 100
+        log_losses_acc(batch_idx, loss.item(), acc, filename)
 
         pbar.set_postfix(train_loss=loss.item(), train_acc=acc)
         pbar.update(1)
@@ -117,14 +117,14 @@ def test_step(testing_name, net, data_loader, cost_function, class_index, device
             # Fetch prediction and loss value
             samples += inputs.shape[0]
             cumulative_loss += loss.item() # Note: the .item() is needed to extract scalars from tensors
-            acc = cumulative_accuracy / samples * 100
-
-            log_losses_acc(batch_idx, loss.item(), acc, filename)
 
             _, predicted = selected_outputs.max(1)
 
             # Compute accuracy
             cumulative_accuracy += predicted.eq(targets).sum().item()
+            acc = cumulative_accuracy / samples * 100
+
+            log_losses_acc(batch_idx, loss.item(), acc, filename)
 
             all_preds.extend(predicted.cpu().numpy())
             all_labels.extend(targets.cpu().numpy())
