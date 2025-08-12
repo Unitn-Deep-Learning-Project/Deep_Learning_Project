@@ -106,7 +106,7 @@ def split_data(dataset, base_classes):
     return base_dataset, novel_dataset
 
 
-def mixup_collate(batch, alpha=0.4, label_smoothing=0.05):
+def mixup_collate(batch, alpha=0.2, label_smoothing=0.05):
     # MIXUP PART
     num_classes = len(CLASS_NAMES) // 2
 

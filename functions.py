@@ -292,6 +292,9 @@ def main_cocoop(
     print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
     print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
+    plot_loss("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+    plot_accuracy("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+
     # with open('inference_cache.pkl', 'rb') as f:
     #     data = pickle.load(f)
     #
@@ -300,8 +303,12 @@ def main_cocoop(
     # base_preds = data['base_preds']
     # novel_preds = data['novel_preds']
 
+    spider_plot(CLASS_NAMES[:51], base_labels, base_preds, "Performance Base Classes")
+    spider_plot(CLASS_NAMES[51:], novel_labels, novel_preds, "Performance Novel Classes")
+
     # plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
     # plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+
     # show_example(train_set, "mallow", "tree mallow")
     # show_example(train_set, "watercress", "canna lily")
     # show_example(train_set, "desert-rose", "bougainvillea")
