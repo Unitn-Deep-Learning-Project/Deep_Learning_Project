@@ -98,9 +98,7 @@ class PromptLearner(nn.Module):
         # meta_net genera uno shift condizionato all’immagine
         self.meta_net = nn.Sequential(
             nn.Linear(vis_dim, vis_dim // 16),
-            nn.LayerNorm(vis_dim // 16),
             nn.ReLU(inplace=True),
-            nn.Dropout(0.3),
             nn.Linear(vis_dim // 16, self.ctx_dim * self.n_prm)
         )
 
