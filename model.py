@@ -10,7 +10,6 @@ from PIL import Image
 from torch.nn import functional as F
 from skimage import io
 import clip
-import os
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from tqdm import tqdm
 
@@ -105,58 +104,23 @@ class PromptLearner(nn.Module):
 
         return prompts
 
-    def forward(self, im_features, target, name):
-        prefix = self.token_prefix
-        suffix = self.token_suffix
-        ctx = self.ctx
+    def forward(self, im_features):
+        prefix = self.token_prefix  # [n_cls, 1, ctx_dim]
+        suffix = self.token_suffix  # [n_cls, *, ctx_dim]
+        ctx = self.ctx              # [n_ctx, ctx_dim]
 
-        # Calcola bias
+        # Adattiamo il contesto in base alla feature dell'immagine
         bias = self.meta_net(im_features)  # [batch_size, ctx_dim]
-
-        # ===== Salvataggio bias e target =====
-        save_path = "bias_target_" + name + ".pt"
-        data_to_save = {"bias": bias.detach().cpu(), "target": target.detach().cpu()}
-
-        if os.path.exists(save_path):
-            old_data = torch.load(save_path)
-            old_data["bias"] = torch.cat([old_data["bias"], data_to_save["bias"]], dim=0)
-            old_data["target"] = torch.cat([old_data["target"], data_to_save["target"]], dim=0)
-            torch.save(old_data, save_path)
-        else:
-            torch.save(data_to_save, save_path)
-        # =====================================
-
-        bias = bias.unsqueeze(1)  # [batch_size, 1, ctx_dim]
-        ctx = ctx.unsqueeze(0)  # [1, n_ctx, ctx_dim]
-        ctx_shifted = ctx + bias  # [batch_size, n_ctx, ctx_dim]
+        bias = bias.unsqueeze(1)           # [batch_size, 1, ctx_dim]
+        ctx = ctx.unsqueeze(0)             # [1, n_ctx, ctx_dim]
+        ctx_shifted = ctx + bias           # [batch_size, n_ctx, ctx_dim]
 
         prompts = []
         for ctx_shifted_i in ctx_shifted:
-            ctx_i = ctx_shifted_i.unsqueeze(0).expand(self.n_cls, -1, -1)
-            pts_i = self.construct_prompts(ctx_i, prefix, suffix)
+            ctx_i = ctx_shifted_i.unsqueeze(0).expand(self.n_cls, -1, -1)  # Copia il contesto per tutte le classi
+            pts_i = self.construct_prompts(ctx_i, prefix, suffix)  # [n_cls, n_tkn, ctx_dim]
             prompts.append(pts_i)
         prompts = torch.stack(prompts)  # [batch_size, n_cls, n_tkn, ctx_dim]
-
-        return prompts
-
-    def forward_coop(self):
-        prefix = self.token_prefix
-        suffix = self.token_suffix
-        ctx = self.ctx
-
-        # If CoOp, expand the ctx for all classes
-        if ctx.dim() == 2:  # Se ctx è formato così: [n_ctx, ctx_dim] (tutte le classi condividono lo stesso contesto)
-            ctx = ctx.unsqueeze(0).expand(self.n_cls, -1, -1)  # [1, n_ctx, ctx_dim] -> [n_cls, n_ctx, ctx_dim] Abbiamo sostanzialmente espanso il tensore lungo la prima dimensione (1), ottenendo quindi un tensore
-
-        prompts = torch.cat(
-            # I tensori sono uniti lungo la dimensione 1 e quindi il tensore finale avrà dimensione [n_cls, 1 + n_ctx + *, dim]
-            [
-                prefix,  # (n_cls, 1, dim)
-                ctx,  # (n_cls, n_ctx, dim)
-                suffix,  # (n_cls, *, dim)
-            ],
-            dim=1,
-        )
 
         return prompts
 
@@ -178,38 +142,25 @@ class CoCoOpClip(nn.Module):
         self.preprocess = preprocess
         self.dtype = clip_model.dtype  # Per supporto a FP16
 
-    def forward(self, image, target, name):
-        # tokenized_prompts = self.tokenized_prompts
-        # logit_scale = self.logit_scale.exp()
-        #
-        # # Converto le immagini al tipo di dato corretto
-        # image_features = self.image_encoder(image.to(self.dtype))  # Casting al dtype corretto (es. fp16)
-        # image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-        #
-        # # Chiamo il prompt_learner, passando l'immagine
-        # prompts = self.prompt_learner(image_features, target, name)  # Prompt condizionati su ciascuna immagine
-        #
-        # logits = []
-        # for pts_i, imf_i in zip(prompts, image_features):
-        #     # Genero le caratteristiche del testo
-        #     text_features = self.text_encoder(pts_i, tokenized_prompts)
-        #     text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-        #     # Calcolo il prodotto scalare tra immagine e testo
-        #     l_i = logit_scale * imf_i @ text_features.t()
-        #     logits.append(l_i)
-        # logits = torch.stack(logits)
-        #
-        # return logits
-
-        image_features = self.image_encoder(image)
-
-        prompts = self.prompt_learner.forward_coop()
+    def forward(self, image):
         tokenized_prompts = self.tokenized_prompts
-        text_features = self.text_encoder(prompts, tokenized_prompts)
-
-        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
-        text_features = text_features / text_features.norm(dim=-1, keepdim=True)
-
         logit_scale = self.logit_scale.exp()
-        logits = logit_scale * image_features @ text_features.t()
+
+        # Converto le immagini al tipo di dato corretto
+        image_features = self.image_encoder(image.to(self.dtype))  # Casting al dtype corretto (es. fp16)
+        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+
+        # Chiamo il prompt_learner, passando l'immagine
+        prompts = self.prompt_learner(image_features)  # Prompt condizionati su ciascuna immagine
+
+        logits = []
+        for pts_i, imf_i in zip(prompts, image_features):
+            # Genero le caratteristiche del testo
+            text_features = self.text_encoder(pts_i, tokenized_prompts)
+            text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+            # Calcolo il prodotto scalare tra immagine e testo
+            l_i = logit_scale * imf_i @ text_features.t()
+            logits.append(l_i)
+        logits = torch.stack(logits)
+
         return logits
