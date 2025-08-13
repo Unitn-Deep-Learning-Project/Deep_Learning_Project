@@ -5,6 +5,7 @@ import numpy as np
 import torch
 import csv
 import pickle
+import pandas as pd
 from utils_load_data import CLASS_NAMES
 
 def show_examples(dataloader, num_examples=10, title="Example Images"):
