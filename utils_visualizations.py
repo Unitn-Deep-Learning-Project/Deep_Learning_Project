@@ -3,6 +3,7 @@ from sklearn.metrics import confusion_matrix
 import seaborn as sns
 import numpy as np
 import csv
+import pandas as pd
 import pickle
 
 def show_examples(dataloader, num_examples=10, title="Example Images"):
@@ -66,6 +67,101 @@ def plot_confusion_matrix(all_labels, all_preds, class_names, title):
     plt.xlabel('Predicted')
     plt.ylabel('True')
     plt.title('Confusion Matrix: ' + title)
+    plt.show()
+
+def plot_loss(train_csv, val_csv):
+    df_train = pd.read_csv(train_csv)
+    df_val = pd.read_csv(val_csv)
+
+    df_train['set'] = 'train'
+    df_val['set'] = 'val'
+
+    # Prendiamo solo epoch, loss e set
+    df_train_loss = df_train[['epoch', 'loss', 'set']]
+    df_val_loss = df_val[['epoch', 'loss', 'set']]
+
+    df_loss = pd.concat([df_train_loss, df_val_loss], ignore_index=True)
+
+    sns.set(style='whitegrid', palette='muted', font_scale=1.2)
+    plt.figure(figsize=(10, 5))
+    sns.lineplot(data=df_loss, x='epoch', y='loss', hue='set', marker='o')
+    plt.title('Training and Validation Loss per Epoch')
+    plt.xlabel('Epoch')
+    plt.ylabel('Loss')
+    plt.legend(title='Set')
+    plt.show()
+
+def plot_accuracy(train_csv, val_csv):
+    df_train = pd.read_csv(train_csv)
+    df_val = pd.read_csv(val_csv)
+
+    df_train['set'] = 'train'
+    df_val['set'] = 'val'
+
+    # Prendiamo solo epoch, acc e set
+    df_train_acc = df_train[['epoch', 'acc', 'set']]
+    df_val_acc = df_val[['epoch', 'acc', 'set']]
+
+    df_acc = pd.concat([df_train_acc, df_val_acc], ignore_index=True)
+
+    sns.set(style='whitegrid', palette='muted', font_scale=1.2)
+    plt.figure(figsize=(10, 5))
+    sns.lineplot(data=df_acc, x='epoch', y='acc', hue='set', marker='o')
+    plt.title('Training and Validation Accuracy per Epoch')
+    plt.xlabel('Epoch')
+    plt.ylabel('Accuracy (%)')
+    plt.legend(title='Set')
+    plt.show()
+
+
+def spider_plot(classes, labels, preds, title):
+    import numpy as np
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+
+    def compute_class_accuracies(true_labels, pred_labels, classes):
+        accuracies = []
+        for c in range(len(classes)):  # Itera sugli indici delle classi
+            idx = [i for i, label in enumerate(true_labels) if label == c]
+            if len(idx) == 0:
+                accuracies.append(0)
+                continue
+            correct = sum(1 for i in idx if pred_labels[i] == c)
+            acc = correct / len(idx)
+            accuracies.append(acc)
+        return accuracies
+
+    accuracies = compute_class_accuracies(labels, preds, classes)
+
+    sns.set(style='whitegrid')
+
+    num_vars = len(classes)
+    angles = np.linspace(0, 2 * np.pi, num_vars, endpoint=False).tolist()
+
+    accuracies = accuracies.copy()
+    accuracies += accuracies[:1]
+    angles += angles[:1]
+
+    fig, ax = plt.subplots(figsize=(10,10), subplot_kw=dict(polar=True))
+    ax.plot(angles, accuracies, 'o-', linewidth=2, color='navy')
+    ax.fill(angles, accuracies, color='skyblue', alpha=0.5)
+
+    ax.set_ylim(0, 1)
+
+    ax.set_xticks(angles[:-1])
+    ax.set_xticklabels(classes, fontsize=6)
+
+    # Ruota le etichette per migliorare la leggibilità
+    for label, angle in zip(ax.get_xticklabels(), angles):
+        angle_deg = np.degrees(angle)
+        if angle_deg >= 90 and angle_deg <= 270:
+            label.set_rotation(angle_deg + 180)
+            label.set_horizontalalignment('right')
+        else:
+            label.set_rotation(angle_deg)
+            label.set_horizontalalignment('left')
+
+    ax.set_title(title, fontsize=16, pad=30)
     plt.show()
     
 def log_losses_acc(iter, loss, acc, filename='loss_log.csv'):

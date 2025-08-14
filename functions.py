@@ -19,10 +19,10 @@ from utils_visualizations import *
 
 
 def get_optimizer(model, lr, wd, momentum):
-    optimizer = torch.optim.SGD([
-        {"params": model.prompt_learner.parameters(), "lr": lr, "name": "prompt"},
-        {"params": model.feature_selector.parameters(), "lr": lr * 10, "name": "selector"},
-    ], lr=lr, weight_decay=wd, momentum=momentum)
+    optimizer = torch.optim.AdamW([
+    {"params": model.prompt_learner.parameters(), "lr": lr, "name": "prompt"},
+    {"params": model.feature_selector.parameters(), "lr": lr * 10, "name": "selector"},
+], lr=lr, weight_decay=wd)
     return optimizer
 
 def get_cost_function():
@@ -53,8 +53,8 @@ def training_step(e, net, data_loader, optimizer, cost_function, class_index, de
         outputs = net(inputs)
         selected_outputs = outputs[:, class_index]
 
-        print("standard loss:", cost_function(selected_outputs, targets))
-        print("feature loss:", net.feature_selector.regularization_loss())
+        # print("standard loss:", cost_function(selected_outputs, targets))
+        # print("feature loss:", net.feature_selector.regularization_loss())
 
         # Loss computation
         loss = cost_function(selected_outputs, targets) + net.feature_selector.regularization_loss()
@@ -282,26 +282,32 @@ def main_cocoop(
     print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
     print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
-    # with open('inference_cache.pkl', 'rb') as f:
-    #     data = pickle.load(f)
+    plot_loss("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+    plot_accuracy("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
+
+    with open('inference_cache.pkl', 'rb') as f:
+        data = pickle.load(f)
+
+    base_labels = data['base_labels']
+    novel_labels = data['novel_labels']
+    base_preds = data['base_preds']
+    novel_preds = data['novel_preds']
+
+    spider_plot(CLASS_NAMES[:51], base_labels, base_preds, "Performance Base Classes")
+    spider_plot(CLASS_NAMES[51:], novel_labels, novel_preds, "Performance Novel Classes")
+
+    plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
+    plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
+
+    # data = {
+    #     'base_labels': base_labels,
+    #     'novel_labels': novel_labels,
+    #     'base_preds': base_preds,
+    #     'novel_preds': novel_preds
+    # }
     #
-    # base_labels = data['base_labels']
-    # novel_labels = data['novel_labels']
-    # base_preds = data['base_preds']
-    # novel_preds = data['novel_preds']
-
-    # plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
-    # plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
-
-    data = {
-        'base_labels': base_labels,
-        'novel_labels': novel_labels,
-        'base_preds': base_preds,
-        'novel_preds': novel_preds
-    }
-
-    with open('inference_cache.pkl', 'wb') as f:
-        pickle.dump(data, f)
+    # with open('inference_cache.pkl', 'wb') as f:
+    #     pickle.dump(data, f)
 
     writer.close() # Closes the logger
 

@@ -14,7 +14,7 @@ from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from tqdm import tqdm
 
 class FeatureSelector(nn.Module):
-    def __init__(self, dim=512, l1_lambda=1e-4): # 512 è la dimensione del joint embedding space
+    def __init__(self, dim=512, l1_lambda=1e-3): # 512 è la dimensione del joint embedding space
         super().__init__()
         self.weights = nn.Parameter(torch.ones(dim)) # [512], all'inizio sono tutti inizializzati a 1
         self.l1_lambda = l1_lambda
