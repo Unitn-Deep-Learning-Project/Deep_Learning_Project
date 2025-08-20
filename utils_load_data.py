@@ -1,43 +1,18 @@
 # Add functions or classes used for data loading and preprocessing
-
-import torch
-import torch.nn as nn
-from torch.utils.tensorboard import SummaryWriter
-import torchvision
-import torch.nn.functional as F
-from PIL import Image
-from skimage import io
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.utils.tensorboard import SummaryWriter
-from torch.optim.lr_scheduler import CosineAnnealingLR
-import torchvision
-from torchvision import transforms
-from PIL import Image
-from skimage import io
-from torch.utils.data import TensorDataset, DataLoader
-import clip
-from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
-from tqdm import tqdm
 import numpy as np
-import matplotlib.pyplot as plt
-import seaborn as sns
-from sklearn.metrics import confusion_matrix
-import pandas as pd
-import csv
-from collections import OrderedDict
-from enum import Enum
-import pickle
-import copy
-import os
+import torch
+import torch.nn as nn
+from torch.utils.tensorboard import SummaryWriter
+import torchvision
+import torch.nn.functional as F
+from PIL import Image
+from skimage import io
 import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from tqdm import tqdm
 from torchvision import transforms
 
 CLASS_NAMES = ["pink primrose", "hard-leaved pocket orchid", "canterbury bells", "sweet pea", "english marigold", "tiger lily", "moon orchid", "bird of paradise", "monkshood", "globe thistle", "snapdragon", "colt's foot", "king protea", "spear thistle", "yellow iris", "globe-flower", "purple coneflower", "peruvian lily", "balloon flower", "giant white arum lily", "fire lily", "pincushion flower", "fritillary", "red ginger", "grape hyacinth", "corn poppy", "prince of wales feathers", "stemless gentian", "artichoke", "sweet william", "carnation", "garden phlox", "love in the mist", "mexican aster", "alpine sea holly", "ruby-lipped cattleya", "cape flower", "great masterwort", "siam tulip", "lenten rose", "barbeton daisy", "daffodil", "sword lily", "poinsettia", "bolero deep blue", "wallflower", "marigold", "buttercup", "oxeye daisy", "common dandelion", "petunia", "wild pansy", "primula", "sunflower", "pelargonium", "bishop of llandaff", "gaura", "geranium", "orange dahlia", "pink-yellow dahlia?", "cautleya spicata", "japanese anemone", "black-eyed susan", "silverbush", "californian poppy", "osteospermum", "spring crocus", "bearded iris", "windflower", "tree poppy", "gazania", "azalea", "water lily", "rose", "thorn apple", "morning glory", "passion flower", "lotus", "toad lily", "anthurium", "frangipani", "clematis", "hibiscus", "columbine", "desert-rose", "tree mallow", "magnolia", "cyclamen", "watercress", "canna lily", "hippeastrum", "bee balm", "ball moss", "foxglove", "bougainvillea", "camellia", "mallow", "mexican petunia", "bromelia", "blanket flower", "trumpet creeper", "blackberry lily"]
-
 
 def log_values(writer, step, loss, accuracy, prefix):
     writer.add_scalar(f"{prefix}/loss", loss, step)
@@ -108,72 +83,33 @@ def split_data(dataset, base_classes):
     novel_dataset = torch.utils.data.Subset(dataset, novel_categories_samples)
     return base_dataset, novel_dataset
 
-def generate_dataset_augmented_with_mixup(dataset, num_classes, n_aug_per_class=6, alpha=0.2, label_smoothing=0.05):
-    """
-    Generate offline mixup samples starting from an existing dataset.
-    Also applies label smoothing to the original data.
+def mixup_collate(batch, alpha=0.2, label_smoothing=0.05):
+    # MIXUP PART
+    num_classes = len(CLASS_NAMES) // 2
 
-    Args:
-        dataset: list of tuples (image, label)
-        num_classes: total number of classes
-        n_aug_per_class: number of mixup samples to generate per class
-        alpha: beta distribution parameter for mixup
-        label_smoothing: smoothing value applied to labels
+    images, labels = zip(*batch)  # separate images and labels
+    images = torch.stack(images)  # [B, C, H, W]
+    labels = torch.tensor(labels)  # [B]
 
-    Returns:
-        TensorDataset containing both original and mixup-augmented samples
-    """
-    images, labels = zip(*dataset)
-    images = list(images)
-    labels = list(labels)
+    # Sample lambda from Beta distribution
+    lam = np.random.beta(alpha, alpha)
 
-    mixed_images = []
-    mixed_labels = []
+    # Create shuffled indices
+    indices = torch.randperm(images.size(0))
 
-    # Convert original labels to one-hot encoding
-    onehot_labels = [F.one_hot(torch.tensor(l), num_classes=num_classes).float() for l in labels]
+    # Mix images
+    mixed_images = lam * images + (1 - lam) * images[indices]
 
-    # Apply label smoothing to original labels
+    # Convert to one-hot
+    labels_onehot = F.one_hot(labels, num_classes=num_classes).float()
+    labels_shuffled = F.one_hot(labels[indices], num_classes=num_classes).float()
+
+    # Mix labels (soft labels)
+    mixed_labels = lam * labels_onehot + (1 - lam) * labels_shuffled
+
+    # LABEL SMOOTHING PART
     if label_smoothing > 0.0:
         smooth_value = label_smoothing / num_classes
-        onehot_labels = [lbl * (1.0 - label_smoothing) + smooth_value for lbl in onehot_labels]
+        mixed_labels = mixed_labels * (1.0 - label_smoothing) + smooth_value
 
-    # Add original data (with smoothed labels) to the dataset
-    mixed_images.extend(images)
-    mixed_labels.extend(onehot_labels)
-
-    # Group indices by class
-    class_to_indices = {c: [] for c in range(num_classes)}
-    for idx, lbl in enumerate(labels):
-        class_to_indices[lbl].append(idx)
-
-    # For each class
-    for c in range(num_classes):
-        # Randomly select n_aug_per_class samples from class c
-        chosen_indices = np.random.choice(class_to_indices[c], size=n_aug_per_class, replace=False)
-        for idx1 in chosen_indices:
-            # Pick a second random sample from the entire dataset (different from the first)
-            idx2 = np.random.randint(0, len(images))
-            while idx2 == idx1:
-                idx2 = np.random.randint(0, len(images))  # ensure they are not the same
-
-            lam = np.random.beta(alpha, alpha)
-
-            img1 = images[idx1]
-            img2 = images[idx2]
-
-            label1 = onehot_labels[idx1]
-            label2 = onehot_labels[idx2]
-
-            # Mix images and labels
-            mixed_img = lam * img1 + (1 - lam) * img2
-            mixed_label = lam * label1 + (1 - lam) * label2
-
-            mixed_images.append(mixed_img)
-            mixed_labels.append(mixed_label)
-
-    # Stack all images and labels into tensors
-    mixed_images = torch.stack(mixed_images)
-    mixed_labels = torch.stack(mixed_labels)
-
-    return TensorDataset(mixed_images, mixed_labels)
+    return mixed_images, mixed_labels
