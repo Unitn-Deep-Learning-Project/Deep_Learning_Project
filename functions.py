@@ -1,6 +1,6 @@
 # You have to write all the other required functions (taken from the notebook and/or written on your own) needed to complete the exercise.
 import copy
-
+import csv
 import torch
 import torch.nn as nn
 from torch.utils.tensorboard import SummaryWriter
@@ -11,12 +11,10 @@ import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from tqdm import tqdm
-from utils_load_data import *
 import pickle
-import csv
+from utils_load_data import *
 from model import *
 from utils_visualizations import *
-
 
 def get_optimizer(model, lr, wd, momentum):
     optimizer = torch.optim.AdamW([
@@ -28,18 +26,36 @@ def get_cost_function():
     cost_function = torch.nn.CrossEntropyLoss()
     return cost_function
 
-def training_step(e, net, data_loader, optimizer, cost_function, class_index, device="cuda"):
+def soft_cross_entropy(pred, soft_targets):
+    log_probs = F.log_softmax(pred, dim=1)
+    loss = -(soft_targets * log_probs).sum(dim=1).mean()
+    return loss
+
+def dissimilar_prompt_loss(ctx):
+    prompt_embeddings = ctx.mean(dim=1)
+    normed = F.normalize(prompt_embeddings, dim=1)
+    sim_prompt = torch.matmul(normed, normed.T)
+
+    # Rimuovo la diagonale
+    num_prompt = sim_prompt.size(0)
+    mask = ~torch.eye(num_prompt, dtype=torch.bool, device=ctx.device) # Restituisce una matrice booleana con un 0 sulla diagonale e 1 in tutti gli altri punti
+    sim_values = sim_prompt[mask] # Restituisce gli elementi che non stanno sulla diagonale
+
+    loss = ((sim_values) ** 2).mean()
+    return loss
+    
+def training_step(e, net, data_loader, optimizer, class_index, device="cuda", lambda_diss=1.25):
     samples = 0.0
     cumulative_loss = 0.0
     cumulative_accuracy = 0.0
 
     # Set the network to training mode
     net.train()
-    
+
     filename = 'training_loss_acc_log_' + str(e) + '.csv'
     with open(filename, 'w', newline='') as f:
         writer = csv.writer(f)
-        writer.writerow(['iteration', 'loss', 'acc'])
+        writer.writerow(['iteration', 'loss_cls', 'loss_div', 'loss', 'acc'])
 
     # Iterate over the training set
     pbar = tqdm(data_loader, desc="Training", position=0, leave=True, total=len(data_loader))
@@ -52,8 +68,14 @@ def training_step(e, net, data_loader, optimizer, cost_function, class_index, de
         outputs = net(inputs)
         selected_outputs = outputs[:, class_index]
 
+        # print("entropy loss: ", soft_cross_entropy(selected_outputs, targets))
+        # print("dissm prompt loss: ", dissimilar_prompt_loss(net.prompt_learner.ctx))
+
+        loss_soft_cross_entropy = soft_cross_entropy(selected_outputs, targets)
+        loss_diss_prompt = dissimilar_prompt_loss(net.prompt_learner.ctx)
+
         # Loss computation
-        loss = cost_function(selected_outputs, targets)
+        loss = loss_soft_cross_entropy + lambda_diss * loss_diss_prompt
 
         # Backward pass
         loss.backward()
@@ -70,10 +92,11 @@ def training_step(e, net, data_loader, optimizer, cost_function, class_index, de
         _, predicted = selected_outputs.max(dim=1) # max() returns (maximum_value, index_of_maximum_value)
 
         # Compute training accuracy
-        cumulative_accuracy += predicted.eq(targets).sum().item()
+        cumulative_accuracy += predicted.eq(targets.argmax(dim=1)).sum().item()
         acc = cumulative_accuracy / samples * 100
-        log_losses_acc(batch_idx, loss.item(), acc, filename)
 
+        log_losses_acc_training(batch_idx, loss_soft_cross_entropy.item(), loss_diss_prompt.item(), loss.item(), acc, filename)
+        
         pbar.set_postfix(train_loss=loss.item(), train_acc=acc)
         pbar.update(1)
 
@@ -86,7 +109,7 @@ def test_step(testing_name, net, data_loader, cost_function, class_index, device
 
     all_preds = []  # Lista per raccogliere le previsioni
     all_labels = []  # Lista per raccogliere le etichette reali
-    
+
     filename = 'testing_' + testing_name + '_loss_acc_log_.csv'
     with open(filename, 'w', newline='') as f:
         writer = csv.writer(f)
@@ -111,7 +134,7 @@ def test_step(testing_name, net, data_loader, cost_function, class_index, device
             selected_outputs = outputs[:, class_index]
 
             # Loss computation
-            loss = cost_function(selected_outputs, targets)
+            loss = cost_function(outputs, targets)
 
             # Fetch prediction and loss value
             samples += inputs.shape[0]
@@ -122,7 +145,7 @@ def test_step(testing_name, net, data_loader, cost_function, class_index, device
             cumulative_accuracy += predicted.eq(targets).sum().item()
             acc = cumulative_accuracy / samples * 100
 
-            log_losses_acc(batch_idx, loss.item(), acc, filename)
+            log_losses_acc_testing(batch_idx, loss.item(), acc, filename)
 
             all_preds.extend(predicted.cpu().numpy())
             all_labels.extend(targets.cpu().numpy())
@@ -142,6 +165,7 @@ def main_cocoop(
     epochs=200,
     patience=3,
     run_name="exp1",
+    n_prm=4,
     n_ctx=16,
     ctx_init="",
     train_model=True
@@ -153,7 +177,7 @@ def main_cocoop(
         torch.cuda.reset_peak_memory_stats()
 
     # Instantiate the network and move it to the chosen device (GPU)
-    net = CoCoOpClip(classnames=CLASS_NAMES, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
+    net = CoCoOpClip(classnames=CLASS_NAMES, n_prm=n_prm, n_ctx=n_ctx, ctx_init=ctx_init).to(device)
 
     # Create a logger for the experiment
     writer = SummaryWriter(log_dir=f"runs/{run_name}")
@@ -170,13 +194,13 @@ def main_cocoop(
     val_base, val_novel = split_data(val_set, base_classes) # Dal validation set ottengo tutti i dati che contengono base class
     test_base, test_novel = split_data(test_set, base_classes) # Dal test set ottengo divise tutti i dati che riguardano le base e le novel class
 
-    base_class_train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=True, num_workers=6)
+    base_class_train_loader = torch.utils.data.DataLoader(train_base, batch_size=train_batch_size, shuffle=True, num_workers=6, collate_fn=mixup_collate)
     base_class_val_loader = torch.utils.data.DataLoader(val_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
     base_class_test_loader = torch.utils.data.DataLoader(test_base, batch_size=test_batch_size, shuffle=False, num_workers=6)
     novel_class_test_loader = torch.utils.data.DataLoader(test_novel, batch_size=test_batch_size, shuffle=False, num_workers=6)
 
-    #show_examples(base_class_val_loader, 10, "Pre-augmented images")
-    #show_examples(base_class_train_loader, 10, "Post-augmented images")
+    #show_examples(False, base_class_val_loader, 10, "Pre-augmented images")
+    #show_examples(True, base_class_train_loader, 10, "Post-augmente images")
 
     # Congeliamo tutte le parti della rete che non riguardano il PromptLearner
     print("Turning off gradients in both the image and the text encoder")
@@ -189,11 +213,6 @@ def main_cocoop(
 
     # Define the cost function
     cost_function = get_cost_function()
-    
-    # stats = compute_bias_stats_per_class_scalar("bias_target_base.pt")
-    # plot_tsne_tokens_per_class("bias_target_base.pt")
-    # plot_stats_seaborn(stats, metric="mean")
-    # plot_stats_seaborn(stats, metric="var")
 
     if train_model == True:
         # Instantiate the optimizer
@@ -202,9 +221,9 @@ def main_cocoop(
         scheduler = CosineAnnealingLR(optimizer, T_max=epochs-1)
         warmup_epochs = 1
         tmp_patience = patience
-
+        
         # Computes evaluation results before training
-        print("Before training, we evaluate the model on training, validation and test set for the base classes:")
+        # print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
         # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
         # base_val_loss, base_val_accuracy, _ = test_step(net, base_class_val_loader, cost_function, base_classes, device)
@@ -214,7 +233,7 @@ def main_cocoop(
         # log_values(writer, -1, base_train_loss, base_train_accuracy, "train_base")
         # log_values(writer, -1, base_val_loss, base_val_accuracy, "validation_base")
         # log_values(writer, -1, base_test_loss, base_test_accuracy, "test_base")
-        # 
+        #
         # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
         # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
         # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
@@ -228,7 +247,7 @@ def main_cocoop(
                 for param_group in optimizer.param_groups:
                     param_group["lr"] = learning_rate
 
-            base_train_loss, base_train_accuracy = training_step(e, net, base_class_train_loader, optimizer, cost_function, base_classes, device)
+            base_train_loss, base_train_accuracy = training_step(e, net, base_class_train_loader, optimizer, base_classes, device)
             log_values(writer, e, base_train_loss, base_train_accuracy, "train_base")
 
             if e % eval_interval == 0:
@@ -251,7 +270,7 @@ def main_cocoop(
 
     # Carica il migliore modello
     net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
-    
+
     # Compute final evaluation results
     # print("After training, we evaluate the best model on training, validation and test set for the base classes:")
     #
@@ -280,7 +299,7 @@ def main_cocoop(
     plot_accuracy("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
 
     with open('inference_cache.pkl', 'rb') as f:
-       data = pickle.load(f)
+        data = pickle.load(f)
 
     base_labels = data['base_labels']
     novel_labels = data['novel_labels']
@@ -293,6 +312,15 @@ def main_cocoop(
     plot_confusion_matrix(base_labels, base_preds, CLASS_NAMES[:51], "Base classes")
     plot_confusion_matrix(novel_labels, novel_preds, CLASS_NAMES[51:], "Novel classes")
 
+    # show_example(train_set, "mallow", "tree mallow")
+    # show_example(train_set, "watercress", "canna lily")
+    # show_example(train_set, "desert-rose", "bougainvillea")
+    # show_example(train_set, "cyclamen", "anthurium")
+    # show_example(train_set, "pelargonium", "geranium")
+    # show_example(train_set, "watercress", "geranium")
+    # show_example(train_set, "hibiscus", "watercress")
+    # show_example(train_set, "thorn apple", "morning glory")
+
     # data = {
     #     'base_labels': base_labels,
     #     'novel_labels': novel_labels,
@@ -302,7 +330,8 @@ def main_cocoop(
     #
     # with open('inference_cache.pkl', 'wb') as f:
     #     pickle.dump(data, f)
-    
+
+
     writer.close() # Closes the logger
 
 def harmonic_mean(base_accuracy, novel_accuracy):
