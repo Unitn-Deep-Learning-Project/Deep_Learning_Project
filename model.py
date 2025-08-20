@@ -100,7 +100,7 @@ class PromptLearner(nn.Module):
             nn.ReLU(inplace=True)
         )
         self.ctx_shift_head = nn.Linear(hidden_dim, self.n_prm * self.ctx_dim)
-        self.weight_mask_head = nn.Linear(hidden_dim, self.n_prm)
+        self.weight_mask_head = nn.Linear(hidden_dim, self.n_prm * vis_dim)
 
         if prec == "fp16":
             self.shared_fc.half()
@@ -173,8 +173,12 @@ class CoCoOpClip(nn.Module):
         self.logit_scale = clip_model.logit_scale
         self.preprocess = preprocess
         self.dtype = clip_model.dtype  # Per supporto a FP16
+        self.joint_dim = 512
+        self.n_prm = n_prm
 
     def forward(self, image):
+        batch_size = image.shape[0]
+
         tokenized_prompts = self.tokenized_prompts
         logit_scale = self.logit_scale.exp()
 
@@ -184,8 +188,9 @@ class CoCoOpClip(nn.Module):
 
         hidden = self.prompt_learner.shared_fc(image_features)
         weight_mask = self.prompt_learner.weight_mask_head(hidden)
-        weight_mask = torch.softmax(weight_mask, dim=-1)  # softmax per avere pesi positivi e somma 1
-        weight_mask = weight_mask.unsqueeze(2).unsqueeze(2)   # [n_prm, 1, 1] per broadcasting
+        weight_mask = weight_mask.view(batch_size, self.n_prm, self.joint_dim)
+        weight_mask = torch.softmax(weight_mask, dim=1)
+        weight_mask = weight_mask.unsqueeze(2)
 
         # Chiamo il prompt_learner, passando l'immagine
         prompts = self.prompt_learner(image_features)  # Prompt condizionati su ciascuna immagine

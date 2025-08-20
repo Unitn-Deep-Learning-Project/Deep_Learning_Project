@@ -221,7 +221,7 @@ def main_cocoop(
         scheduler = CosineAnnealingLR(optimizer, T_max=epochs-1)
         warmup_epochs = 1
         tmp_patience = patience
-        
+
         # Computes evaluation results before training
         # print("Before training, we evaluate the model on training, validation and test set for the base classes:")
 
