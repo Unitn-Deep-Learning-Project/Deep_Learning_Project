@@ -272,9 +272,9 @@ def main_cocoop(
     net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
 
     # Compute final evaluation results
-    # print("After training, we evaluate the best model on training, validation and test set for the base classes:")
-    #
-    # # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+    print("After training, we evaluate the best model on training, validation and test set for the base classes:")
+
+    # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
     # base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
     # base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
     #
