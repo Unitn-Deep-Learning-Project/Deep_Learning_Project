@@ -6,6 +6,30 @@ import torch.nn as nn
 from torch.utils.tensorboard import SummaryWriter
 import torchvision
 from PIL import Image
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.tensorboard import SummaryWriter
+from torch.optim.lr_scheduler import CosineAnnealingLR
+import torchvision
+from torchvision import transforms
+from PIL import Image
+from skimage import io
+import clip
+from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
+from tqdm import tqdm
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import confusion_matrix
+import pandas as pd
+import csv
+from collections import OrderedDict
+from enum import Enum
+import pickle
+import copy
+import os
+import torch.nn.functional as F
 from skimage import io
 import clip
 from clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
@@ -27,6 +51,11 @@ def get_optimizer(model, lr, wd, momentum):
 def get_cost_function():
     cost_function = torch.nn.CrossEntropyLoss()
     return cost_function
+
+def soft_cross_entropy(pred, soft_targets):
+    log_probs = F.log_softmax(pred, dim=1)
+    loss = -(soft_targets * log_probs).sum(dim=1).mean()
+    return loss
 
 def training_step(e, net, data_loader, optimizer, cost_function, class_index, device="cuda"):
     samples = 0.0
@@ -53,7 +82,7 @@ def training_step(e, net, data_loader, optimizer, cost_function, class_index, de
         selected_outputs = outputs[:, class_index]
 
         # Loss computation
-        loss = cost_function(selected_outputs, targets)
+        loss = soft_cross_entropy(selected_outputs, targets)
 
         # Backward pass
         loss.backward()
@@ -70,7 +99,7 @@ def training_step(e, net, data_loader, optimizer, cost_function, class_index, de
         _, predicted = selected_outputs.max(dim=1) # max() returns (maximum_value, index_of_maximum_value)
 
         # Compute training accuracy
-        cumulative_accuracy += predicted.eq(targets).sum().item()
+        cumulative_accuracy += predicted.eq(targets.argmax(dim=1)).sum().item()
         acc = cumulative_accuracy / samples * 100
         log_losses_acc(batch_idx, loss.item(), acc, filename)
 
@@ -146,6 +175,7 @@ def main_cocoop(
     ctx_init="",
     train_model=True
 ):
+    num_classes = len(CLASS_NAMES)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     
     if device == "cuda":
@@ -253,28 +283,28 @@ def main_cocoop(
     net.prompt_learner.load_state_dict(torch.load('prompt_learner_best_' + run_name + '.pth', map_location=torch.device(device)))
     
     # Compute final evaluation results
-    print("After training, we evaluate the best model on training, validation and test set for the base classes:")
-
-    # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
-    base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
-    base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
-
-    # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
-    # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
-    # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
-    # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
-    print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
-    print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
-
-
-    print("Then we test on the novel classes:")
-
-    novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
-    print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
-
-    print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
-    print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
-    print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
+    # print("After training, we evaluate the best model on training, validation and test set for the base classes:")
+    #
+    # # base_train_loss, base_train_accuracy, _ = test_step(net, base_class_train_loader, cost_function, base_classes, device)
+    # base_val_loss, base_val_accuracy, _ = test_step('baseVal', net, base_class_val_loader, cost_function, base_classes, device)
+    # base_test_loss, base_test_accuracy, (base_preds, base_labels) = test_step('baseTest', net, base_class_test_loader, cost_function, base_classes, device)
+    #
+    # # log_values(writer, epochs, base_train_loss, base_train_accuracy, "train_base")
+    # # log_values(writer, epochs, base_val_loss, base_val_accuracy, "validation_base")
+    # # log_values(writer, epochs, base_test_loss, base_test_accuracy, "test_base")
+    # # print(f"\tBase: training loss {base_train_loss:.5f}, Training accuracy {base_train_accuracy:.2f}")
+    # print(f"\tBase: validation loss {base_val_loss:.5f}, Validation accuracy {base_val_accuracy:.2f}")
+    # print(f"\tBase: test loss {base_test_loss:.5f}, Test accuracy {base_test_accuracy:.2f}")
+    #
+    #
+    # print("Then we test on the novel classes:")
+    #
+    # novel_test_loss, novel_test_accuracy, (novel_preds, novel_labels) = test_step('novelTest', net, novel_class_test_loader, cost_function, novel_classes, device)
+    # print(f"\tNovel: test loss {novel_test_loss:.5f}, Test accuracy {novel_test_accuracy:.2f}")
+    #
+    # print(f"Base classes accuracy: {base_test_accuracy:.2f}%")
+    # print(f"Novel classes accuracy: {novel_test_accuracy:.2f}%")
+    # print(f"Harmonic Mean: {harmonic_mean(base_test_accuracy, novel_test_accuracy):.2f}%")
 
     plot_loss("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
     plot_accuracy("./log/train_loss_epoch.csv", "./log/validation_loss_epoch.csv")
