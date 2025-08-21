@@ -83,33 +83,72 @@ def split_data(dataset, base_classes):
     novel_dataset = torch.utils.data.Subset(dataset, novel_categories_samples)
     return base_dataset, novel_dataset
 
-def mixup_collate(batch, alpha=0.2, label_smoothing=0.05):
-    # MIXUP PART
-    num_classes = len(CLASS_NAMES) // 2
+def generate_dataset_augmented_with_mixup(dataset, num_classes, n_aug_per_class=6, alpha=0.2, label_smoothing=0.05):
+    """
+    Generate offline mixup samples starting from an existing dataset.
+    Also applies label smoothing to the original data.
 
-    images, labels = zip(*batch)  # separate images and labels
-    images = torch.stack(images)  # [B, C, H, W]
-    labels = torch.tensor(labels)  # [B]
+    Args:
+        dataset: list of tuples (image, label)
+        num_classes: total number of classes
+        n_aug_per_class: number of mixup samples to generate per class
+        alpha: beta distribution parameter for mixup
+        label_smoothing: smoothing value applied to labels
 
-    # Sample lambda from Beta distribution
-    lam = np.random.beta(alpha, alpha)
+    Returns:
+        TensorDataset containing both original and mixup-augmented samples
+    """
+    images, labels = zip(*dataset)
+    images = list(images)
+    labels = list(labels)
 
-    # Create shuffled indices
-    indices = torch.randperm(images.size(0))
+    mixed_images = []
+    mixed_labels = []
 
-    # Mix images
-    mixed_images = lam * images + (1 - lam) * images[indices]
+    # Convert original labels to one-hot encoding
+    onehot_labels = [F.one_hot(torch.tensor(l), num_classes=num_classes).float() for l in labels]
 
-    # Convert to one-hot
-    labels_onehot = F.one_hot(labels, num_classes=num_classes).float()
-    labels_shuffled = F.one_hot(labels[indices], num_classes=num_classes).float()
-
-    # Mix labels (soft labels)
-    mixed_labels = lam * labels_onehot + (1 - lam) * labels_shuffled
-
-    # LABEL SMOOTHING PART
+    # Apply label smoothing to original labels
     if label_smoothing > 0.0:
         smooth_value = label_smoothing / num_classes
-        mixed_labels = mixed_labels * (1.0 - label_smoothing) + smooth_value
+        onehot_labels = [lbl * (1.0 - label_smoothing) + smooth_value for lbl in onehot_labels]
 
-    return mixed_images, mixed_labels
+    # Add original data (with smoothed labels) to the dataset
+    mixed_images.extend(images)
+    mixed_labels.extend(onehot_labels)
+
+    # Group indices by class
+    class_to_indices = {c: [] for c in range(num_classes)}
+    for idx, lbl in enumerate(labels):
+        class_to_indices[lbl].append(idx)
+
+    # For each class
+    for c in range(num_classes):
+        # Randomly select n_aug_per_class samples from class c
+        chosen_indices = np.random.choice(class_to_indices[c], size=n_aug_per_class, replace=False)
+        for idx1 in chosen_indices:
+            # Pick a second random sample from the entire dataset (different from the first)
+            idx2 = np.random.randint(0, len(images))
+            while idx2 == idx1:
+                idx2 = np.random.randint(0, len(images))  # ensure they are not the same
+
+            lam = np.random.beta(alpha, alpha)
+
+            img1 = images[idx1]
+            img2 = images[idx2]
+
+            label1 = onehot_labels[idx1]
+            label2 = onehot_labels[idx2]
+
+            # Mix images and labels
+            mixed_img = lam * img1 + (1 - lam) * img2
+            mixed_label = lam * label1 + (1 - lam) * label2
+
+            mixed_images.append(mixed_img)
+            mixed_labels.append(mixed_label)
+
+    # Stack all images and labels into tensors
+    mixed_images = torch.stack(mixed_images)
+    mixed_labels = torch.stack(mixed_labels)
+
+    return TensorDataset(mixed_images, mixed_labels)
